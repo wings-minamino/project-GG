@@ -10,6 +10,7 @@ for(const file of ['index.html','admin/index.html']){
   todayStr:()=> '2026-10-29',IS_ADMIN_PORTAL:file.startsWith('admin/'),MACHINE_IMAGE_DATA_URI:'',GRADE_GROUPS:{},GRADE_LEVELS:[],
   isDrawOverdue:()=>false,shiftMonth:()=>'',formatMonth:v=>v,canCancelIssuedMission:d=>d.status==='進行中',Date,console});
  function include(start,end){vm.runInContext(source.slice(source.indexOf(start),source.indexOf(end)),ctx);}
+ include('function isHalloweenSeason(','function HalloweenBanner(');
  include('// Preserve October balances','function computeEarnedPrizes(');
  include('function NovemberHero(','function LoginScreen(');
  include('function GachaReveal(','async function prepareMissionPhoto(');

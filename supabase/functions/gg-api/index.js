@@ -145,6 +145,50 @@ function view(row,session) {
   d.hiddenMissions=[]; d.testMissions=[];
   return {version:row.version,data:d};
 }
+function decemberProbabilities(date) {
+  if (typeof date !== 'string' || !/^2026-12-(0[1-9]|[12][0-9]|3[01])$/.test(date)) return null;
+  const day = Number(date.slice(-2));
+  // JST calendar dates come from todayStr(). Santa rises from 10% to 50% by
+  // Christmas; Satan stays at 20%. December 26 restores the base odds.
+  const santa = day <= 25 ? Math.round(10 + (day - 1) * 40 / 24) : 10;
+  return {normal:80 - santa, santa, satan:20};
+}
+
+function decemberOutcome(date, roll) {
+  const odds = decemberProbabilities(date);
+  if (!odds) return null;
+  if (roll < odds.normal / 100) return 'normal';
+  return roll < 0.8 ? 'santa' : 'satan';
+}
+
+function doubleMissionWork(text) {
+  // Rewrite straightforward quantities only. Page references, scores and compound tasks
+  // keep their original wording and become two complete sets.
+  const unit = /([0-9０-９]+)(\s*)(回分|回|問|枚|単語|語|個|題|セット|分間|分|時間)(?=(?:分)?(?:を|やる|解く|する|行う|取り組む|勉強|練習|読む|覚える|完成|進める|以上|ずつ|[!！。\s]|$))/u;
+  const match = text.match(unit);
+  if (match && (text.match(/[0-9０-９]+/gu) || []).length === 1 &&
+      !/(?:第|マイナス|[-−～〜~.．])\s*$/.test(text.slice(0, match.index))) {
+    const amount = Number(match[1].normalize('NFKC')) * 2;
+    if (Number.isSafeInteger(amount) && amount > 0) {
+      return text.replace(unit, () => amount + match[2] + match[3]);
+    }
+  }
+  return '次の課題を2セット：' + text;
+}
+
+function drawsAfterAdminSave(submitted, stored = []) {
+  const submittedById = new Map(submitted.map(draw => [draw.id, draw]));
+  const protectedDraws = stored.filter(d => d.coinReward || d.photoReward || d.decemberOutcome === 'satan');
+  const protectedIds = new Set(protectedDraws.map(d => d.id));
+  const ordinary = submitted.filter(d => !d.coinReward && !d.photoReward && !protectedIds.has(d.id));
+  return ordinary.concat(protectedDraws.map(draw => {
+    if (draw.decemberOutcome !== 'satan' || draw.status !== '承認待ち') return draw;
+    const review = submittedById.get(draw.id);
+    if (review?.status === '承認済み') return {...draw, status:'承認済み', approvedAt:todayStr()};
+    if (review?.status === '進行中') return {...draw, status:'進行中'};
+    return draw;
+  }));
+}
 export async function handler(req) {
   const origin=req.headers.get('origin');
   const allowedOrigin=!origin||origin==='https://wings-minamino.github.io'||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
@@ -204,6 +248,7 @@ export async function handler(req) {
     const requestOwner=session.role+':'+(session.student_id||'admin');
     if(session.role==='student')await limit('mutation:'+session.student_id);
     const coinRoll=crypto.getRandomValues(new Uint32Array(1))[0]/4294967296;
+    const missionRoll = b.action === 'draw' ? Math.random() : 0;
     for(let attempt=0;attempt<5;attempt++) {
       const previous=row.requests.find(x=>x.id===b.requestId&&x.owner===requestOwner&&x.action===b.action);
       if(previous)return Response.json({...view(row,session),result:previous.result},{headers});
@@ -214,7 +259,7 @@ export async function handler(req) {
         if(b.action==='save'&&(!data||b.version!==row.version)) fail(409,'別の端末で更新されました。最新情報を確認してもう一度操作してください。');
         validate(b.data);
         // This collection is managed by explicit actions; older clients must not erase it.
-        data=derived({...b.data,halloweenCoins:data?.halloweenCoins||{stampCost:null,entries:[],loginDays:{}},draws:[...b.data.draws.filter(d=>!d.coinReward&&!d.photoReward),...(data?.draws||[]).filter(d=>d.coinReward||d.photoReward)],missionSuggestions:data?.missionSuggestions||[],prizeClaims:data?.prizeClaims||{},rankPrizeMonth:data?.rankPrizeMonth||rewardMonth(),rankPrizeHistory:data?.rankPrizeHistory||{},rankRules:data?.rankRules||null,rankMonth:data?.rankMonth||null,studentRanks:data?.studentRanks||{},rankHistory:data?.rankHistory||{}});
+        data=derived({...b.data,halloweenCoins:data?.halloweenCoins||{stampCost:null,entries:[],loginDays:{}},draws:drawsAfterAdminSave(b.data.draws,data?.draws),missionSuggestions:data?.missionSuggestions||[],prizeClaims:data?.prizeClaims||{},rankPrizeMonth:data?.rankPrizeMonth||rewardMonth(),rankPrizeHistory:data?.rankPrizeHistory||{},rankRules:data?.rankRules||null,rankMonth:data?.rankMonth||null,studentRanks:data?.studentRanks||{},rankHistory:data?.rankHistory||{}});
       } else if(b.action==='create_gacha_mission') {
         if(session.role!=='admin'||!data)fail(403,'管理者のみ操作できます');
         const text=typeof b.text==='string'?b.text.trim():'';
@@ -314,16 +359,23 @@ export async function handler(req) {
         if(b.action==='draw') {
           const priorDraw=data.draws.find(d=>d.studentId===id&&d.drawRequestId===b.requestId);
           if(priorDraw)return Response.json({...view(row,session),result:priorDraw},{headers});
+          if (data.draws.some(d => d.studentId === id && d.decemberOutcome === 'satan' && d.status !== '承認済み')) {
+            fail(409, 'サタンミッションを達成して先生が承認すると、ガチャを回せます。');
+          }
+          const date=todayStr(), outcome=decemberOutcome(date,coinRoll);
           const missions=data.missions.filter(m=>isMissionEligible(m,student.grade,id));
           if(!missions.length) fail(400,'対象のミッションがありません');
-          if(data.dailyPullLimit>0&&data.draws.filter(d=>d.studentId===id&&d.drawnAt===todayStr()&&!d.issuedByAdmin&&!d.hidden).length>=data.dailyPullLimit) fail(400,'今日のガチャ回数の上限です');
-          const m=missions[Math.floor(Math.random()*missions.length)],date=todayStr();
-          result={id:uid(),studentId:id,missionId:m.id,missionText:m.text,status:'進行中',color:randomCapsuleColor(),drawnAt:date,deadline:m.deadlineDays?addDays(date,m.deadlineDays):null,value:m.stampReward||1,approvedAt:null};
-          if(coinRoll<coinChance(data,id)) {
-            result={id:uid(),studentId:id,missionId:'halloween-coin',missionText:'お菓子ガチャコイン1枚プレゼント！',status:'コイン当選',coinReward:true,color:'#e9aa21',drawnAt:date,approvedAt:null,deadline:null};
+          if(data.dailyPullLimit>0&&data.draws.filter(d=>d.studentId===id&&d.drawnAt===date&&!d.issuedByAdmin&&!d.hidden).length>=data.dailyPullLimit) fail(400,'今日のガチャ回数の上限です');
+          if(outcome==='santa'||(!outcome&&coinRoll<coinChance(data,id,date))) {
+            const santa=outcome==='santa';
+            result={id:uid(),studentId:id,missionId:santa?'december-santa':'halloween-coin',missionText:'お菓子ガチャコイン1枚プレゼント！',status:'コイン当選',coinReward:true,color:'#e9aa21',drawnAt:date,approvedAt:null,deadline:null};
             const c=data.halloweenCoins ||= {stampCost:null,entries:[],loginDays:{}};
-            c.entries.push({id:uid(),studentId:id,source:'gacha',stampCost:0,drawId:result.id,createdAt:new Date().toISOString(),deliveredAt:null});
+            c.entries.push({id:uid(),studentId:id,source:santa?'santa':'gacha',stampCost:0,drawId:result.id,createdAt:new Date().toISOString(),deliveredAt:null});
+          } else {
+            const m=missions[Math.floor(missionRoll*missions.length)], satan=outcome==='satan';
+            result={id:uid(),studentId:id,missionId:m.id,missionText:satan?doubleMissionWork(m.text):m.text,status:'進行中',color:satan?'#783f99':randomCapsuleColor(),drawnAt:date,deadline:!satan&&m.deadlineDays?addDays(date,m.deadlineDays):null,value:m.stampReward||1,approvedAt:null};
           }
+          if(outcome)result.decemberOutcome=outcome;
           result.drawRequestId=b.requestId;
           data.draws.push(result);
         } else if(b.action==='exchange_coin') {

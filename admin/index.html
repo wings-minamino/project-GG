@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2Unxw2h67a3O2shSYYZfKbF80nOZfn9rK/xTsvnUxN0=' 'sha256-NfT5dPSyvNRNpzljNH+JUuNB+DkJ5EmCJ9Tia5j2bw0=' 'sha256-PwLj2pC8PlSmsU/DyCNuVSnOaYU6AwCMJT+kMubgRnY='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src https://phswoncmibtmihpmlvdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2Unxw2h67a3O2shSYYZfKbF80nOZfn9rK/xTsvnUxN0=' 'sha256-NfT5dPSyvNRNpzljNH+JUuNB+DkJ5EmCJ9Tia5j2bw0=' 'sha256-zr2TttG+C99UEdYlOWcozlRoMJxN4SlUraRzx2gcO0M='; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src https://phswoncmibtmihpmlvdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>プロジェクトGG 講師用</title>
@@ -340,8 +340,11 @@ function isHalloweenSeason(now=Date.now(),admin=IS_ADMIN_PORTAL) {
 function isNovemberSeason(now=Date.now(),admin=IS_ADMIN_PORTAL) {
   return !admin && now>=Date.parse('2026-11-01T00:00:00+09:00') && now<Date.parse('2026-12-01T00:00:00+09:00');
 }
+function isDecemberSeason(now=Date.now(),admin=IS_ADMIN_PORTAL) {
+  return !admin && now>=Date.parse('2026-12-01T00:00:00+09:00') && now<Date.parse('2027-01-01T00:00:00+09:00');
+}
 function studentSeasonTheme(now=Date.now(),admin=IS_ADMIN_PORTAL) {
-  return isHalloweenSeason(now,admin)?'halloween-theme':isNovemberSeason(now,admin)?'november-theme':undefined;
+  return isHalloweenSeason(now,admin)?'halloween-theme':isNovemberSeason(now,admin)?'november-theme':isDecemberSeason(now,admin)?'december-theme':undefined;
 }
 function HalloweenBanner({compact=false}) {
   const h=React.createElement;
@@ -719,9 +722,10 @@ function GachaMissionApp() {
   const [windowWidth, setWindowWidth] = useState(typeof window !== "undefined" ? window.innerWidth : 800);
   const [saveError, setSaveError] = useState(false);
   const [gachaResult, setGachaResult] = useState(null);
-  const [gachaPhase, setGachaPhase] = useState("idle"); // idle | waiting | shaking | dropping | cracking | done
+  const [gachaPhase, setGachaPhase] = useState("idle"); // idle | waiting | shaking | dropping | ready | cracking | done
   const gachaTimeouts = useRef([]);
   const gachaDrawing = useRef(false);
+  useSatanChallengeTimeout(gachaPhase,gachaResult,setGachaPhase);
   const [newMissionText, setNewMissionText] = useState("");
   const [newMissionDeadline, setNewMissionDeadline] = useState("");
   const [newMissionReward, setNewMissionReward] = useState("1");
@@ -1039,6 +1043,9 @@ function GachaMissionApp() {
     gachaTimeouts.current=[];
     setGachaPhase('done');
   }
+  function openDecemberCapsule() {
+    if(gachaPhase==='ready')runDecemberAnimation(gachaTimeouts,setGachaPhase,'cracking');
+  }
   async function pullGacha() {
     if(gachaDrawing.current || (gachaPhase!=='idle'&&gachaPhase!=='done'))return;
     gachaDrawing.current=true;
@@ -1051,6 +1058,10 @@ function GachaMissionApp() {
       setGachaResult(result.result);
       gachaTimeouts.current.forEach(clearTimeout);
       if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){setGachaPhase('done');return;}
+      if(result.result?.decemberOutcome){
+        runDecemberAnimation(gachaTimeouts,setGachaPhase);
+        return;
+      }
       setGachaPhase('shaking');
       const timing=isNovemberSeason()?[1800,3100,4000]:[900,1700,2400];
       gachaTimeouts.current=[
@@ -1525,7 +1536,7 @@ function GachaMissionApp() {
     pullGacha: pullGacha,
     gachaResult: gachaResult,
     gachaPhase: gachaPhase,
-    skipGachaAnimation,
+    skipGachaAnimation,openDecemberCapsule,
     myActive: myActive,
     reportDone: reportDone,
     studentMonth: studentMonth,
@@ -1892,6 +1903,175 @@ function NovemberHero({phase='idle',onSkip}={}) {
       h('h3',null,h('span',null,'がんばりが実る、'),h('span',null,'11月。')),
       h('p',null,'毎日の一歩を、力にしよう。')));
 }
+function DecemberHero({phase='idle',result,satanLock,onSkip,onPull,onOpen,canPull=false,compact=false}) {
+  if(!isDecemberSeason()&&!satanLock)return null;
+  const h=React.createElement;
+  if(compact)return h('section',{className:'gg-dec-hero gg-dec-compact'},
+    h('div',{className:'gg-dec-login-poster'},h('small',null,'12月のミッションガチャ'),h('h3',null,'サンタとサタン')));
+  return h(DecemberStage,{phase,result,satanLock,onSkip,onPull,onOpen,canPull});
+}
+
+function useSatanChallengeTimeout(phase,result,setPhase) {
+  const challengeId=phase==='done'&&result?.decemberOutcome==='satan'?result.id:null;
+  useEffect(()=>{
+    if(challengeId==null)return;
+    const timer=setTimeout(()=>setPhase('idle'),2000);
+    return ()=>clearTimeout(timer);
+  },[challengeId,setPhase]);
+}
+
+function runDecemberAnimation(timers,setPhase,start='shaking') {
+  timers.current.forEach(clearTimeout);
+  setPhase(start);
+  const steps=start==='cracking'?[[920,'done']]:
+    [[1450,'dropping'],[2890,'ready'],[4850,'cracking'],[5770,'done']];
+  timers.current=steps.map(([ms,phase])=>setTimeout(()=>setPhase(phase),ms));
+}
+
+function decemberSound(context,phase,outcome) {
+  if(!context||context.state!=='running')return;
+  // Short, pitched ratchet clicks, the impact in the tray, and three different endings.
+  const notes={
+    shaking:[[0,285,.04],[.15,330,.04],[.29,365,.04],[.43,395,.04],[.58,425,.04],[.74,465,.04],[.91,495,.04],[1.1,525,.04]],
+    dropping:[[.035,250,.06],[.595,162,.085],[1.08,205,.06]],
+    cracking:[[0,350,.07],[.13,560,.1]],
+    sealed:[[.34,235,.055],[.52,202,.045],[.68,183,.065],[.86,215,.05],[1.23,113,.19],[2.22,406,.06],[2.74,476,.08],[3.70,345,.07],[3.96,278,.08],[4.25,179,.14],[4.56,306,.055],[5.24,263,.055]],
+    santa:[[.41,784,.1],[.69,988,.13],[.92,1175,.13],[1.55,1568,.23]],
+    satan:[[.06,247,.16],[.36,196,.20],[.77,147,.32]],
+    normal:[[0,523,.13],[.13,784,.2]]
+  };
+  const key=phase==='done'?outcome:phase;
+  const tones=[];
+  for(const [offset,hz,duration] of notes[key]||[]) {
+    const tone=context.createOscillator(),gain=context.createGain(),at=context.currentTime+offset;
+    tone.type=(key==='shaking'||key==='satan')?'triangle':'sine';
+    tone.frequency.setValueAtTime(hz,at);
+    gain.gain.setValueAtTime(.001,at);
+    gain.gain.exponentialRampToValueAtTime(.075,at+.008);
+    gain.gain.exponentialRampToValueAtTime(.001,at+duration);
+    tone.connect(gain);gain.connect(context.destination);
+    tone.onended=()=>{tone.disconnect();gain.disconnect();};
+    tones.push(tone);tone.start(at);tone.stop(at+duration+.01);
+  }
+  return ()=>{for(const tone of tones)tone.stop();};
+}
+
+const DECEMBER_SANTA_FILM='../assets/december/santa.mp4';
+const DECEMBER_SATAN_FILM='../assets/december/satan.mp4';
+const DECEMBER_BINDING_FILM='../assets/december/chain-tug.mp4';
+
+function DecemberSnow() {
+  const h=React.createElement;
+  return h('div',{className:'gg-dec-snow','aria-hidden':true},Array.from({length:44},(_,i)=>{
+    const near=i%3===0;
+    return h('span',{key:i,className:'gg-dec-snowflake',style:{
+      left:(17+(i*37+11)%66)+'%',
+      '--fall':((near?7:10)+(i*7%5))+'s',
+      '--delay':(-(i*2.73%21))+'s',
+      '--sway':(3.2+(i%5)*.7)+'s',
+      '--drift':((i%2?1:-1)*(4+i%4*2))+'px',
+      '--size':((near?4.8:3.2)+(i%3)*.6)+'px',
+      '--alpha':near?.86:.55
+    }},h('i'));
+  }));
+}
+
+function DecemberStage({phase,result,satanLock,onPull,onOpen,onSkip,canPull}) {
+  const h=React.createElement,[sound,setSound]=useState(false),audio=useRef(null);
+  const playing=phase!=='idle'&&phase!=='done';
+  const outcome=result?.decemberOutcome;
+  const sameChallenge=outcome==='satan'&&satanLock!=null&&satanLock.id===result.id;
+  const done=phase==='done'&&!!outcome&&(satanLock?sameChallenge:outcome!=='satan');
+  const sealed=!!satanLock&&!playing&&!done;
+  const lockId=satanLock?.id??null;
+  const [lastLock,setLastLock]=useState(lockId);
+  useEffect(()=>{
+    if(lockId!==null){setLastLock(lockId);return;}
+    if(lastLock===null)return;
+    const timer=setTimeout(()=>setLastLock(null),950);
+    return ()=>clearTimeout(timer);
+  },[lockId,lastLock]);
+  const releasing=lockId===null&&lastLock!==null&&!playing&&!done;
+  const sealMessage=satanLock?.status==='承認待ち'?'先生の承認を待っています。承認されると、サンタとガチャの鎖が外れます。':'ミッションを達成して先生に報告しよう。先生が承認すると、サンタとガチャの鎖が外れるよ。';
+  const seenChallenge=useRef(null);
+  useEffect(()=>{if(done&&sameChallenge)seenChallenge.current=lockId;},[done,sameChallenge,lockId]);
+  const tugging=sealed&&seenChallenge.current===lockId;
+  const motionAllowed=typeof window!=='undefined'&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const soundPhase=tugging?'sealed':phase;
+  const soundSupported=typeof window!=='undefined'&&!!(window.AudioContext||window.webkitAudioContext);
+  useEffect(()=>()=>{if(audio.current)audio.current.close().catch(()=>{});},[]);
+  useEffect(()=>{if(sound)return decemberSound(audio.current,soundPhase,outcome);},[soundPhase,outcome,sound]);
+  async function toggleSound() {
+    try {
+      if(sound){await audio.current.suspend();setSound(false);return;}
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      if(!audio.current)audio.current=new Audio();
+      await audio.current.resume();setSound(true);
+    } catch {setSound(false);}
+  }
+  const captions={waiting:'抽選中…',shaking:'ガラガラガラ…',dropping:'コロン！',ready:'カプセルが出てきた！',cracking:'パカッ！'};
+  const titles={normal:'ミッションが届いた！',santa:'サンタが現れた！',satan:'サタンからの挑戦状'};
+  return h('section',{className:'gg-dec-hero'},
+    h('div',{className:'gg-dec-marquee'},h('div',null,h('small',null,'12月のミッションガチャ'),h('h3',null,'サンタとサタン')),
+      soundSupported&&h('button',{type:'button',className:'gg-dec-sound','aria-pressed':sound,onClick:toggleSound},'効果音 '+(sound?'ON':'OFF'))),
+    h('div',{className:'gg-dec-stage gg-dec-phase-'+phase+(done?' gg-dec-'+outcome:'')},
+      playing&&outcome==='satan'&&motionAllowed&&[DECEMBER_SATAN_FILM,DECEMBER_BINDING_FILM].map(src=>h('video',{key:src,src,hidden:true,muted:true,playsInline:true,preload:'auto','aria-hidden':true})),
+      !done&&!sealed&&h(DecemberMachine,{phase,onPull,onOpen,canPull}),
+      sealed&&h('div',{className:'gg-dec-sealed'+(tugging&&motionAllowed?' gg-dec-binding':''),role:'img','aria-label':'ガチャは南京錠で封印中。サンタは別の鎖で両腕と胴を縛られ、ほどこうと身をよじっている。サタンは顔を上げ、お腹を抱えて高笑いしている'},
+        tugging&&motionAllowed&&h('video',{className:'gg-dec-performance',src:DECEMBER_BINDING_FILM,poster:'../assets/december/binding-start.webp',muted:true,playsInline:true,autoPlay:true,'aria-hidden':true,
+          onEnded:e=>{e.currentTarget.hidden=true;},onError:e=>{e.currentTarget.hidden=true;},
+          onCanPlay:e=>{const video=e.currentTarget;if(video.paused&&!video.ended)video.play().catch(()=>{video.hidden=true;});}}),
+        h('div',{className:'gg-dec-captive','aria-hidden':true}),
+        h('div',{className:'gg-dec-laughing','aria-hidden':true}),
+        h('strong',{className:'gg-dec-seal-caption','aria-hidden':true},'サンタとガチャを封印中')),
+      releasing&&h('div',{className:'gg-dec-release',role:'status'},
+        h('span',{className:'gg-dec-open-lock','aria-hidden':true}),'封印解除！'),
+      done&&h('div',{className:'gg-dec-finale'},
+        h('div',{className:'gg-dec-finale-art','aria-hidden':true},
+          motionAllowed&&outcome!=='normal'&&h('video',{className:'gg-dec-performance',src:outcome==='santa'?DECEMBER_SANTA_FILM:DECEMBER_SATAN_FILM,muted:true,playsInline:true,autoPlay:true})),
+        outcome==='normal'&&h('div',{className:'gg-dec-rays','aria-hidden':true}),
+        outcome==='normal'&&h('div',{className:'gg-dec-stars','aria-hidden':true},[0,1,2,3,4,5,6,7].map(i=>h('i',{key:i,style:{'--n':i}},'✦'))),
+        outcome==='normal'&&h('div',{className:'gg-dec-award','aria-hidden':true},h('div',{className:'gg-dec-ticket'},'MISSION')),
+        h('div',{className:'gg-dec-finale-title'},h('h4',null,outcome==='satan'?
+          [h('small',{key:'sender'},'サタンからの'),h('span',{key:'letter'},'挑戦状')]:outcome==='santa'?
+          [h('small',{key:'who'},'サンタが'),h('span',{key:'entry'},'現れた！')]:titles[outcome]))),
+      h(DecemberSnow),
+      playing&&phase!=='waiting'&&h('button',{type:'button',className:'gg-dec-skip',onClick:onSkip},'演出をスキップ'),
+      playing&&h('div',{className:'gg-dec-caption','aria-hidden':true},captions[phase])),
+    h('div',{className:'gg-dec-sr',role:'status','aria-live':'polite'},done?titles[outcome]:captions[phase]),
+    sealed?h('div',{className:'gg-dec-result',role:'status'},h('strong',null,satanLock.missionText),h('p',null,sealMessage)):
+    done?h('div',{className:'gg-dec-result',role:'status'},h('strong',null,outcome==='santa'?'お菓子ガチャコイン 1枚獲得！':result.missionText),
+      h('p',null,outcome==='santa'?'コインは先生から受け取ってね。':outcome==='satan'?'課題の量は通常の2倍。達成を報告して先生が承認すると、次のガチャが引けるよ。':'達成したら先生に報告しよう。')):
+      h('div',{className:'gg-dec-outcomes','aria-label':'ガチャの内容'},[['通常','ミッション'],['サンタ','コイン1枚'],['サタン','課題2倍']].map(([name,label])=>h('div',{key:name},h('strong',null,name),h('span',null,label)))),
+    !done&&!sealed&&h('p',{className:'gg-dec-rule'},'サタンが出たら、課題を達成して先生が承認するまでガチャはお休み。'));
+}
+
+function DecemberMachine({phase,onPull,onOpen,canPull}) {
+  const h=React.createElement;
+  // Coordinates are percentages of the painted 3:2 cabinet. Back rows render first.
+  const balls=[
+    [35,39,5.8,1,-17],[41,36.6,6.4,0,22],[48,35.8,6.4,3,10],[55,36.7,6.1,4,-30],[61,37.5,6.2,0,18],[65,39.5,5.7,2,-25],
+    [33,43,6,5,20],[39,41,6.2,2,-22],[45.4,40.7,6.6,1,35],[51.7,41.4,6.7,0,-24],[58,41,6.2,3,24],[63.8,43,6.1,1,3],
+    [34.6,46,6.2,0,-24],[40.7,46.2,6.4,3,16],[47.1,46.3,6.5,4,-9],[53.4,46.4,6.7,2,25],[59.8,46.2,6.3,0,4],[65.1,45.8,5.6,4,-19]
+  ];
+  const colors=['#c65840','#e0ac4c','#629276','#5b87b6','#9277ae','#cc8196'];
+  // This machine stays mounted through one draw. Its cosmetic color never reads the result.
+  const [capsuleColor]=useState(()=>colors[Math.floor(Math.random()*colors.length)]);
+  const dispensed=['dropping','ready','cracking'].includes(phase);
+  return h('div',{className:'gg-dec-set',style:{'--gg-capsule-color':capsuleColor}},
+    h('div',{className:'gg-dec-idle-santa','aria-hidden':true}),
+    h('div',{className:'gg-dec-idle-satan','aria-hidden':true}),
+    h('div',{className:'gg-dec-hopper','aria-hidden':true},balls.map(([x,y,w,c,tilt],i)=>h('i',{key:i,
+      className:'gg-dec-ball'+(i===15&&dispensed?' gg-dec-fed':''),
+      style:{left:x+'%',top:y+'%',width:w+'%','--shell':i===15?capsuleColor:colors[c],'--tilt':tilt+'deg','--direction':i%2?1:-1,'--bounce':(-70-(i%4)*28)+'%','--delay':((i%5)*.035)+'s'}}))),
+    h('button',{className:'gg-dec-handle',type:'button',onClick:onPull,disabled:!canPull,'aria-label':'ガチャのハンドルを回す'},h('i',{'aria-hidden':true})),
+    dispensed&&h('div',{className:'gg-dec-dispensed','aria-hidden':true},
+      h('div',{className:'gg-dec-travel'},h('i',{className:'gg-dec-shadow'}),
+        h('div',{className:'gg-dec-height'},h('div',{className:'gg-dec-depth'},h('div',{className:'gg-dec-capsule'},
+          h('span',{className:'gg-dec-half gg-dec-top'}),h('span',{className:'gg-dec-half gg-dec-bottom'}),h('i',{className:'gg-dec-seam'})))))),
+    phase==='cracking'&&h('i',{className:'gg-dec-burst','aria-hidden':true}),
+    phase==='ready'&&h('button',{type:'button',className:'gg-dec-open',onClick:onOpen},'カプセルを開ける'));
+}
 function novemberCrankGeometry(progress) {
   const angle=2*Math.PI*(.5-.5*Math.cos(Math.PI*Math.max(0,Math.min(1,progress))));
   const armX=1342+56*Math.sin(angle),y=672-132*Math.cos(angle),knobX=armX+65;
@@ -1982,7 +2162,7 @@ function LoginScreen({
       width: isMobile ? 200 : 420,
       maxWidth: "100%"
     }
-  }), React.createElement("span",{className:"gg-november-brand"},"プロジェクトGG",React.createElement("small",null,"11月"))), seasonal&&React.createElement(HalloweenBanner,{compact:true}), React.createElement(NovemberHero), !IS_ADMIN_PORTAL ? /*#__PURE__*/React.createElement("div", { style: { maxWidth: isMobile ? "100%" : 340, margin: "0 auto" } }, /*#__PURE__*/React.createElement("div", {
+  }), React.createElement("span",{className:"gg-november-brand"},"プロジェクトGG",React.createElement("small",null,"11月"))), seasonal&&React.createElement(HalloweenBanner,{compact:true}), React.createElement(NovemberHero), React.createElement(DecemberHero,{compact:true}), !IS_ADMIN_PORTAL ? /*#__PURE__*/React.createElement("div", { style: { maxWidth: isMobile ? "100%" : 340, margin: "0 auto" } }, /*#__PURE__*/React.createElement("div", {
     style: { ...styles.loginLabel, fontSize: isMobile ? 14 : 14, marginBottom: isMobile ? 10 : 10 }
   }, "\u751F\u5F92\u756A\u53F7\u3092\u5165\u529B\u3057\u3066\u304F\u3060\u3055\u3044"), /*#__PURE__*/React.createElement("input", {
     style: { ...styles.loginInput, boxSizing: "border-box", fontSize: isMobile ? 16 : 16, padding: isMobile ? "12px" : "10px 14px", marginBottom: isMobile ? 12 : 12 },
@@ -2045,10 +2225,23 @@ function CoinCommunityGoal({coins,studentId,admin=false}) {
     (admin||eligible||reached)&&h('p',{className:'gg-community-message'},reached?(admin?'目標達成！お菓子の種類を追加し、生徒にお知らせしてください。':'追加するお菓子と開始日は、先生からのお知らせを待ってね。'):admin?'25人に達したら、お菓子の種類を追加する目標です。':contributed?'あなたの1コインも、みんなの目標にカウント済み！':'最初の1コインで、みんなの目標に参加しよう。'),
     h('p',{className:'gg-community-note'},'スタンプ交換・ガチャ当選のどちらでもOK。1人1カウント。',admin?'確認用アカウントは除外し、受け取り待ちも含みます。':''));
 }
+function coinSourceLabel(entry) {
+  if(entry.source==='santa')return 'サンタからのプレゼント';
+  if(entry.source==='gacha')return 'ガチャ当選';
+  return 'スタンプ'+entry.stampCost+'個で交換';
+}
 function HalloweenCoinPanel({coins,draws,studentId,onAction}) {
   const h=React.createElement,[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const {entries,total,spent,available,active,cost,ready,remaining,exchangeable,waiting}=studentCoinProgress(coins,draws,studentId);
   if(!active&&!entries.length)return null;
+  if(!active&&(isDecemberSeason()||entries.some(e=>e.source==='santa'))) {
+    return h('section',{className:'gg-coin-panel gg-dec-wallet'},
+      h('h3',null,'お菓子ガチャコイン'),
+      h('p',null,waiting?'先生から受け取り待ち：'+waiting+'枚':'コインはすべて受け取り済みです。'),
+      h('details',null,h('summary',null,'獲得履歴（'+entries.length+'枚）'),
+        h('ul',null,...[...entries].reverse().map(e=>h('li',{key:e.id},
+          new Date(e.createdAt).toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'})+' · '+coinSourceLabel(e)+' · '+(e.deliveredAt?'受け取り済み':'受け取り待ち'))))));
+  }
   async function exchange(){if(busy)return;setBusy(true);setMessage('');try{if(await onAction('exchange_coin',{expectedCost:cost,expectedSpent:spent}))setMessage('コイン1枚の交換を受け付けました。先生から受け取ってください。');}finally{setBusy(false);}}
   return h('section',{className:'gg-coin-panel gg-coin-exchange','aria-label':'お菓子ガチャコインの交換'},
     h('div',{className:'gg-coin-heading'},h('div',null,h('span',{className:'gg-coin-season'},'11月25日まで'),h('h3',null,'お菓子ガチャコインに交換')),h('span',{className:'gg-coin-token','aria-hidden':true},'★')),
@@ -2079,7 +2272,8 @@ function HalloweenCoinAdmin({coins,students,onAction,distribution=false}) {
   async function save(e){e.preventDefault();if(busy)return;setBusy(true);setMessage('');try{if(await onAction('set_coin_cost',{stampCost:Number(cost),expectedCost:coins.stampCost}))setMessage('交換条件を保存しました。');}finally{setBusy(false);}}
   async function deliver(id){if(busy)return;setBusy(true);try{await onAction('deliver_coin',{id});}finally{setBusy(false);}}
   if(distribution)return h('section',{className:'gg-coin-panel'},h(CoinCommunityGoal,{coins,admin:true}),h('h3',null,'お菓子ガチャコイン受け渡し'),
-    !(coins.entries||[]).length?h('p',null,'交換・当選はまだありません。'):h('ul',{className:'gg-coin-deliveries'},...[...(coins.entries||[])].sort((a,b)=>Number(!!a.deliveredAt)-Number(!!b.deliveredAt)||a.createdAt.localeCompare(b.createdAt)).map(e=>h('li',{key:e.id},h('span',null,`${students.find(s=>s.id===e.studentId)?.name||'登録のない生徒'} · 1枚 · ${e.source==='gacha'?'ガチャ当選':`スタンプ${e.stampCost}個で交換`}`),h('button',{disabled:busy||!!e.deliveredAt,onClick:()=>deliver(e.id)},e.deliveredAt?'渡し済み ✓':'コイン1枚を渡した')))));
+    !(coins.entries||[]).length?h('p',null,'交換・当選はまだありません。'):h('ul',{className:'gg-coin-deliveries'},...[...(coins.entries||[])].sort((a,b)=>Number(!!a.deliveredAt)-Number(!!b.deliveredAt)||a.createdAt.localeCompare(b.createdAt)).map(e=>h('li',{key:e.id},h('span',null,`${students.find(s=>s.id===e.studentId)?.name||'登録のない生徒'} · 1枚 · ${coinSourceLabel(e)}`),h('button',{disabled:busy||!!e.deliveredAt,onClick:()=>deliver(e.id)},e.deliveredAt?'渡し済み ✓':'コイン1枚を渡した')))));
+  if(todayStr().startsWith('2026-12-'))return h('section',{className:'gg-coin-panel'},h('h3',null,'サンタとサタン'),h('p',null,'通常50％、サンタ20％、サタン30％。サンタのコインは「受け渡し」、サタンの達成報告は「承認」で確認できます。'));
   return h('section',{className:'gg-coin-panel'},h(CoinCommunityGoal,{coins,admin:true}),h('h3',null,'11月25日まで：お菓子ガチャコイン'),
     h('p',null,'11月25日まで通常スタンプ景品はコイン交換です。10月の未使用分も引き継ぎます。'),
     h('form',{onSubmit:save},h('label',null,'コイン1枚に必要なスタンプ数 ',h('input',{type:'number',min:1,max:10000,step:1,required:true,value:cost,onChange:e=>setCost(e.target.value),style:{width:90,padding:8}})),h('button',{type:'submit',disabled:busy||!coinSeason()},'保存')),
@@ -2090,7 +2284,7 @@ function HalloweenCoinAdmin({coins,students,onAction,distribution=false}) {
 
 function GachaReveal({phase,result,onSkip}) {
   const h=React.createElement;
-  if(phase==='idle')return null;
+  if(phase==='idle'||(isDecemberSeason()&&(phase!=='done'||result?.decemberOutcome)))return null;
   const done=phase==='done',coin=done&&result?.coinReward;
   if(isNovemberSeason()&&!done)return null;
   if(done&&(!result||isDrawOverdue(result)))return null;
@@ -2175,6 +2369,8 @@ function orderStudentMissions(draws) {
   return [...draws].sort((a,b)=>Number(b.status==='進行中')-Number(a.status==='進行中')||(a.deadline||'9999').localeCompare(b.deadline||'9999'));
 }
 function participationNextStep({coinProgress:coins,myActive,canPull,limitReached,isAnimating}) {
+  const satan=myActive.find(d=>d.decemberOutcome==='satan');
+  if(satan)return {title:satan.status==='承認待ち'?'サタンミッションは先生の承認待ち':'サタンミッションに挑戦中',description:satan.status==='承認待ち'?'先生が承認すると、次のガチャを引けるよ。':satan.missionText,label:'サタンミッションを確認',target:'gg-mission-'+satan.id};
   const active=orderStudentMissions(myActive).filter(d=>d.status==='進行中');
   if(coins?.waiting>0)return {title:`コイン${coins.waiting}枚を先生から受け取ろう`,description:'受け取ったコインで、教室のお菓子ガチャに挑戦！',label:'受け取り待ちを確認',target:'gg-student-coins'};
   if(coins?.active&&coins.ready)return {title:`コイン${coins.exchangeable}枚分のスタンプがたまった！`,description:'コイン交換のボタンから1枚ずつ申し込もう。',label:'コイン交換へ',target:'gg-student-coins'};
@@ -2216,7 +2412,7 @@ function StudentMissionView({
   pullGacha,
   gachaResult,
   gachaPhase,
-  skipGachaAnimation,
+  skipGachaAnimation,openDecemberCapsule,
   myActive,
   reportDone,
   studentMonth,
@@ -2233,21 +2429,23 @@ function StudentMissionView({
   const stampSlots = Math.max(stampCols * 2, Math.ceil(myStampsThisMonth / stampCols) * stampCols);
   const sortedMilestones = useMemo(() => coinMilestonesPaused(studentMonth)?[]:[...milestonePrizes].sort((a, b) => a.threshold - b.threshold), [milestonePrizes,studentMonth,todayStr()]);
   const nextMilestone = sortedMilestones.find(mp => mp.threshold > myMilestoneStampsThisMonth);
-  const isAnimating = gachaPhase === "waiting" || gachaPhase === "shaking" || gachaPhase === "dropping" || gachaPhase === "cracking";
+  const isAnimating = gachaPhase !== "idle" && gachaPhase !== "done";
   const limitReached = dailyPullLimit > 0 && myTodayPullCount >= dailyPullLimit;
-  const canPull = missionsAvailable > 0 && !isAnimating && !limitReached;
-  const orderedMissions=orderStudentMissions(myActive);
-  const ongoingCount=myActive.filter(d=>d.status==='進行中').length;
-  const pendingCount=myActive.filter(d=>d.status==='承認待ち').length;
+  const satanLock=myActive.find(d=>d.decemberOutcome==='satan');
+  const canPull = missionsAvailable > 0 && !isAnimating && !limitReached && !satanLock;
+  const visibleActive=isAnimating&&gachaResult?.decemberOutcome?myActive.filter(d=>d.id!==gachaResult.id):myActive;
+  const orderedMissions=orderStudentMissions(visibleActive);
+  const ongoingCount=visibleActive.filter(d=>d.status==='進行中').length;
+  const pendingCount=visibleActive.filter(d=>d.status==='承認待ち').length;
   return /*#__PURE__*/React.createElement("div", {className:"gg-mission-page"}, /*#__PURE__*/React.createElement("h2", {
     style: styles.greeting
   }, studentName, "\u3055\u3093\u3001\u3088\u3046\u3053\u305D"), /*#__PURE__*/React.createElement("div", {
-    className:"gg-gacha-scene gg-phase-"+gachaPhase,
+    className:"gg-gacha-scene gg-phase-"+gachaPhase+(satanLock?" gg-satan-locked":""),
     style: {
       ...styles.gachaBox,
       padding: isMobile ? "18px 14px" : "26px 20px"
     }
-  }, React.createElement(NovemberHero,{phase:gachaPhase,onSkip:skipGachaAnimation}), React.createElement("div",{className:"gg-gacha-festive","aria-hidden":true},
+  }, React.createElement(NovemberHero,{phase:gachaPhase,onSkip:skipGachaAnimation}), React.createElement(DecemberHero,{phase:gachaPhase,result:gachaResult,satanLock,onSkip:skipGachaAnimation,onOpen:openDecemberCapsule,onPull:pullGacha,canPull}), React.createElement("div",{className:"gg-gacha-festive","aria-hidden":true},
     React.createElement("span",{className:"gg-gacha-horizon"}), React.createElement("span",{className:"gg-gacha-ground"}),
     ...Array.from({length:8},(_,i)=>React.createElement("span",{key:i,className:"gg-gacha-spark gg-gacha-spark-"+i},i%3===0?"✦":"✧"))),
     React.createElement("div",{className:"gg-gacha-sign","aria-hidden":true},... ["TRICK","STUDY","GROW"].map(t=>React.createElement("span",{key:t},t))),
@@ -2270,13 +2468,13 @@ function StudentMissionView({
     style: styles.gachaBtn,
     onClick: pullGacha,
     disabled: !canPull
-  }, isAnimating ? (gachaPhase==='waiting'?"ガチャを準備中…":"ドキドキ…何が出るかな？") : React.createElement(React.Fragment,null,React.createElement("span",{className:"gg-default-pull-label"},"ミッションを引く"),React.createElement("span",{className:"gg-halloween-pull-label"},"ミッションを引く",React.createElement("span",{"aria-hidden":true}," ›")))), dailyPullLimit > 0 && /*#__PURE__*/React.createElement("div", {
+  }, satanLock&&!isAnimating ? (satanLock.status==='承認待ち'?'ガチャ休止中・先生の承認待ち':'ガチャ休止中・サタンに挑戦中') : isAnimating ? (gachaPhase==='waiting'?"ガチャを準備中…":"ドキドキ…何が出るかな？") : React.createElement(React.Fragment,null,React.createElement("span",{className:"gg-default-pull-label"},"ミッションを引く"),React.createElement("span",{className:"gg-halloween-pull-label"},"ミッションを引く",React.createElement("span",{"aria-hidden":true}," ›")))), dailyPullLimit > 0 && /*#__PURE__*/React.createElement("div", {
     style: styles.hintText
   }, '今日のミッション抽選：あと', Math.max(0,dailyPullLimit-myTodayPullCount), '回（1日', dailyPullLimit, '回まで）'), missionsAvailable === 0 && /*#__PURE__*/React.createElement("div", {
     style: styles.hintText
-  }, "\u4ECA\u306F\u3042\u306A\u305F\u304C\u5F15\u3051\u308B\u30DF\u30C3\u30B7\u30E7\u30F3\u304C\u3042\u308A\u307E\u305B\u3093"), missionsAvailable > 0 && limitReached && /*#__PURE__*/React.createElement("div", {
+  }, "\u4ECA\u306F\u3042\u306A\u305F\u304C\u5F15\u3051\u308B\u30DF\u30C3\u30B7\u30E7\u30F3\u304C\u3042\u308A\u307E\u305B\u3093"), missionsAvailable > 0 && !satanLock && limitReached && /*#__PURE__*/React.createElement("div", {
     style: styles.hintText
-  }, "\u672C\u65E5\u306E\u30AC\u30C1\u30E3\u4E0A\u9650\u306B\u9054\u3057\u307E\u3057\u305F\u3002\u307E\u305F\u660E\u65E5\u6311\u6226\u3057\u3066\u304F\u3060\u3055\u3044\u3002"), React.createElement(GachaReveal,{phase:gachaPhase,result:gachaResult,onSkip:skipGachaAnimation})), React.createElement(StudentParticipationGuide,{coinProgress,myActive,canPull,limitReached,isAnimating}), /*#__PURE__*/React.createElement("div", {
+  }, "\u672C\u65E5\u306E\u30AC\u30C1\u30E3\u4E0A\u9650\u306B\u9054\u3057\u307E\u3057\u305F\u3002\u307E\u305F\u660E\u65E5\u6311\u6226\u3057\u3066\u304F\u3060\u3055\u3044\u3002"), React.createElement(GachaReveal,{phase:gachaPhase,result:gachaResult,onSkip:skipGachaAnimation})), React.createElement(StudentParticipationGuide,{coinProgress,myActive:visibleActive,canPull,limitReached,isAnimating}), /*#__PURE__*/React.createElement("div", {
     id:'gg-student-missions',tabIndex:-1,
     className:"gg-section-head",
     style: styles.sectionHead
@@ -2284,7 +2482,7 @@ function StudentMissionView({
     style: styles.sectionTitle
   }, "\u9032\u884C\u4E2D\u306E\u30DF\u30C3\u30B7\u30E7\u30F3")), React.createElement('p',{className:'gg-mission-summary'},`取り組み中 ${ongoingCount}件 ・ 先生の確認待ち ${pendingCount}件`,pendingCount>0&&React.createElement('span',null,'報告済みのミッションは、先生の確認後にスタンプが増えます。')), /*#__PURE__*/React.createElement("div", {
     style: styles.missionList
-  }, myActive.length === 0 && /*#__PURE__*/React.createElement("div", {
+  }, visibleActive.length === 0 && /*#__PURE__*/React.createElement("div", {
     className:"gg-empty-message",
     style: styles.emptyBox
   }, canPull?'上の「ミッションを引く」から始めよう。':limitReached?'取り組み中のミッションはありません。明日また引いてみよう。':'先生に声をかけて、取り組めるミッションを確認しよう。'), orderedMissions.map(d => /*#__PURE__*/React.createElement("div", {
@@ -2301,7 +2499,7 @@ function StudentMissionView({
     style: {
       flex: 1
     }
-  }, d.isTestMission && React.createElement("div",{className:"gg-special-mission-meta"},React.createElement(SpecialMissionBadge)), /*#__PURE__*/React.createElement("div", {
+  }, d.decemberOutcome==='satan' && React.createElement('b',{className:'gg-satan-label'},'サタンミッション'), d.isTestMission && React.createElement("div",{className:"gg-special-mission-meta"},React.createElement(SpecialMissionBadge)), /*#__PURE__*/React.createElement("div", {
     className:"gg-readable-copy",
     style: styles.missionText
   }, d.missionText, d.issuedByAdmin && /*#__PURE__*/React.createElement("span", {
@@ -2808,7 +3006,7 @@ function AdminView(props) {
     style: styles.approveInfo
   }, /*#__PURE__*/React.createElement("div", {
     style: {...styles.approveStudent,display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',fontSize:16,color:'#2B2626',fontWeight:700,marginBottom:6}
-  }, studentName(d.studentId), d.isTestMission && React.createElement(SpecialMissionBadge)), /*#__PURE__*/React.createElement("div", {
+  }, studentName(d.studentId), d.decemberOutcome==='satan' && React.createElement('b',{className:'gg-satan-label'},'サタンミッション'), d.isTestMission && React.createElement(SpecialMissionBadge)), /*#__PURE__*/React.createElement("div", {
     style: styles.approveMission
   }, d.missionText), React.createElement("div",{style:styles.approveDate},"承認でシール ",d.value||1,"枚"), /*#__PURE__*/React.createElement("div", {
     style: styles.approveDate
@@ -4074,6 +4272,162 @@ const css = `
     .november-theme .gg-coin-panel.gg-coin-exchange h3 { font-size:18px; }
     .november-theme .gg-section-head h3 { font-size:17px!important; }
   }
+  .december-theme { background:#f3eee6!important; }
+  .december-theme .gg-main { max-width:840px; margin:auto; background:#f3eee6!important; }
+  .december-theme .gg-topbar,.december-theme .gg-login-wrap { background:linear-gradient(115deg,#112f2c,#281a32 85%)!important; }
+  .december-theme .gg-login-card { background:#20262a!important; border:1px solid #9e895d!important; }
+  .december-theme .gg-gacha-scene { padding:0 0 18px!important; overflow:hidden; border:1px solid #bcac8c!important; background:#fffaf0!important; border-radius:19px!important; }
+  .december-theme .gg-student-content>.gg-community-goal,.december-theme .gg-machine-wrap { display:none!important; }
+  .december-theme .gg-tab-active,.december-theme .gg-primary:not(:disabled) { background:#22564c!important; color:#fffaf0!important; }
+  .december-theme #gg-mission-draw { width:min(88%,430px); border-radius:12px; min-height:50px; margin:14px auto 2px; }
+  .december-theme #gg-mission-draw:disabled { background:#655c64!important; color:white!important; }
+  .gg-dec-hero { color:#31282c; text-align:center; }
+  .gg-dec-hero * { box-sizing:border-box; }
+  .gg-dec-marquee { position:relative; display:flex; justify-content:center; align-items:center; min-height:68px; padding:9px 74px; border-block:2px solid #302820; color:#ffefc9; background:#324e3a; }
+  .gg-dec-marquee h3,.gg-dec-login-poster h3 { margin:0; font-family:'Yu Mincho','Hiragino Mincho ProN',serif; line-height:1.35; font-weight:800; font-size:clamp(23px,4.4vw,33px); letter-spacing:.06em; color:#fff5d7; }
+  .gg-dec-marquee small,.gg-dec-login-poster small { letter-spacing:.14em; color:#f5db9c; font-size:11px; }
+  .gg-dec-sound,.gg-dec-skip { position:absolute; right:9px; z-index:5; background:#17241fee; color:#fff6dc; border:1px solid #b2a17a; border-radius:20px; padding:6px 10px; font:600 11px/1.4 system-ui,sans-serif; cursor:pointer; }
+  .gg-dec-sound { top:50%; transform:translateY(-50%); }
+  .gg-dec-skip { top:8px; }
+  .gg-satan-locked :is(.gg-machine-wrap,.gg-gacha-festive,.gg-gacha-title,.gg-gacha-invitation,.gg-gacha-sign) { display:none!important; }
+  .gg-dec-sealed { position:absolute; inset:0; background:#e8c993 url('../assets/december/chained-machine.webp') center/cover no-repeat; }
+  .gg-dec-seal-caption,.gg-dec-release { position:absolute; z-index:3; display:flex; align-items:center; gap:.6em; padding:.38em .8em; border:2px solid #32241c; border-radius:4px; background:#fff0cc; color:#432d24; box-shadow:2px 2px 0 #32241c; font-weight:800; font-size:clamp(12px,2.6vw,17px); }
+  .gg-dec-seal-caption { inset-inline:0; bottom:2.8%; width:max-content; margin-inline:auto; }
+  @media (prefers-reduced-motion:no-preference) {
+    .gg-dec-captive { position:absolute; left:0; top:50%; width:26%; height:42%; background:url('../assets/december/santa-struggle.webp') center/100% 100% no-repeat; pointer-events:none; }
+    .gg-dec-laughing { position:absolute; left:72%; top:48%; width:28%; height:44%; background:url('../assets/december/satan-laugh.webp') center/100% 100% no-repeat; pointer-events:none; }
+    .gg-dec-performance:not([hidden]) ~ :is(.gg-dec-captive,.gg-dec-laughing) { display:none; }
+  }
+  .gg-dec-binding .gg-dec-performance { z-index:4; }
+  .gg-dec-binding .gg-dec-performance[hidden] { display:none; }
+  .gg-dec-release { left:50%; top:14%; transform:translateX(-50%); pointer-events:none; white-space:nowrap; animation:ggDecUnlock .95s ease-out both; }
+  .gg-dec-open-lock { position:relative; width:.96em; height:.78em; margin-top:.27em; border:2px solid #382c24; border-radius:2px; background:#e9b64c; }
+  .gg-dec-open-lock::before { content:''; position:absolute; width:.52em; height:.48em; left:.02em; bottom:100%; border:2px solid #382c24; border-bottom:0; border-radius:.45em .45em 0 0; transform-origin:0 100%; animation:ggDecShackle .35s ease-out both; transform:rotate(-38deg); }
+  @keyframes ggDecUnlock { 0%{opacity:0} 14%,74%{opacity:1} 100%{opacity:0;transform:translate(-50%,-.6em)} }
+  @keyframes ggDecShackle { from{transform:none} to{transform:rotate(-38deg)} }
+  .gg-dec-stage { position:relative; overflow:hidden; isolation:isolate; aspect-ratio:3/2; background:#242a26; }
+  .gg-dec-snow { position:absolute; inset:0; overflow:hidden; z-index:4; pointer-events:none; user-select:none; -webkit-mask:url('../assets/december/window-snow-mask.svg') center/100% 100% no-repeat; mask:url('../assets/december/window-snow-mask.svg') center/100% 100% no-repeat; }
+  .gg-dec-santa .gg-dec-snow,.gg-dec-satan .gg-dec-snow { display:none; }
+  .gg-dec-snowflake { position:absolute; top:-5%; height:40%; width:var(--size); animation:ggDecSnowFall var(--fall) linear var(--delay) infinite; }
+  .gg-dec-snowflake i { display:block; width:var(--size); height:var(--size); border-radius:50%; background:#fffdf5; opacity:var(--alpha); box-shadow:0 0 3px #c4e4ed88; animation:ggDecSnowSway var(--sway) ease-in-out var(--delay) infinite alternate; }
+  @keyframes ggDecSnowFall { from { transform:translate3d(0,0,0); } to { transform:translate3d(0,124%,0); } }
+  @keyframes ggDecSnowSway { from { transform:translateX(0); } to { transform:translateX(var(--drift)); } }
+  @media(prefers-reduced-motion:reduce) { .gg-dec-snow { display:none; } }
+  .gg-dec-set { position:absolute; inset:0; background:url('../assets/december/holiday-machine.webp') center/100% 100% no-repeat; }
+  @media (prefers-reduced-motion:no-preference) {
+    .gg-dec-idle-santa { position:absolute; left:0; top:50%; width:26%; height:42%; background:url('../assets/december/santa-idle.webp') center/100% 100% no-repeat; pointer-events:none; }
+    .gg-dec-idle-satan { position:absolute; left:72%; top:48%; width:28%; height:44%; background:url('../assets/december/satan-idle.webp') center/100% 100% no-repeat; pointer-events:none; }
+  }
+  .gg-dec-hopper { position:absolute; inset:0; pointer-events:none; clip-path:polygon(34% 19%,64% 19%,67% 24%,69.6% 32%,69.7% 41%,67.3% 51%,31.8% 51%,29% 43%,28.8% 32%,31% 24%); }
+  .gg-dec-ball { position:absolute; display:block; aspect-ratio:1; border-radius:50%; border:clamp(1px,.3vw,2px) solid #392e25; transform:translate(-50%,-50%) rotate(var(--tilt)); background:linear-gradient(to bottom,#ffebc7 47%,#45362b 47% 53%,var(--shell) 53%); }
+  .gg-dec-ball::before { content:''; position:absolute; left:21%; top:14%; width:22%; height:10%; border-radius:100%; background:#fff8e9; transform:rotate(-24deg); }
+  .gg-dec-ball.gg-dec-fed { visibility:hidden; }
+  .gg-dec-phase-shaking .gg-dec-ball { animation:ggDecTumble 1.23s ease-in-out var(--delay) both; }
+  .gg-dec-phase-shaking .gg-dec-set { animation:ggDecCabinet .36s ease-in-out 4; }
+  .gg-dec-handle { position:absolute; z-index:2; left:39.55%; top:68.45%; transform:translate(-50%,-50%); width:13%; min-width:44px; aspect-ratio:1; margin:0; padding:0; border:none; border-radius:50%; background:transparent!important; cursor:pointer; }
+  .gg-dec-handle:disabled { cursor:default; opacity:1; }
+  .gg-dec-handle i { display:block; position:absolute; left:50%; bottom:50%; width:14%; height:45%; border:2px solid #38291c; border-radius:9px; transform:translateX(-50%) rotate(38deg); transform-origin:50% 100%; background:#e4ae55; }
+  .gg-dec-handle i::before,.gg-dec-handle i::after { position:absolute; content:''; display:block; border-radius:50%; aspect-ratio:1; }
+  .gg-dec-handle i::before { width:180%; left:-40%; top:-21%; border:2px solid #38291c; background:#bb4c38; }
+  .gg-dec-handle i::after { width:122%; left:-11%; bottom:-15%; border:1px solid #38291c; background:#f0c462; }
+  .gg-dec-handle:focus-visible,.gg-dec-open:focus-visible,.gg-dec-sound:focus-visible,.gg-dec-skip:focus-visible { outline:3px solid #ffe08a; outline-offset:3px; }
+  .gg-dec-phase-shaking .gg-dec-handle i { animation:ggDecRatchet 1.45s cubic-bezier(.44,.07,.28,.99) both; }
+  .gg-dec-dispensed { position:absolute; left:44%; top:82%; width:14%; aspect-ratio:1; transform:translate(-50%,-50%); z-index:3; pointer-events:none; }
+  .gg-dec-travel,.gg-dec-height,.gg-dec-depth { position:absolute; inset:0; }
+  .gg-dec-depth { transform-origin:50% 100%; }
+  .gg-dec-shadow { position:absolute; left:12%; right:12%; bottom:-2%; height:13%; border-radius:50%; background:radial-gradient(ellipse,#30271fc4 10%,#30271f61 50%,transparent 72%); }
+  .gg-dec-phase-cracking .gg-dec-shadow { opacity:.3; }
+  .gg-dec-phase-dropping .gg-dec-travel { animation:ggDecTravel 1.44s cubic-bezier(.34,.14,.26,1) both; }
+  .gg-dec-phase-dropping .gg-dec-height { animation:ggDecBounce 1.44s linear both; }
+  .gg-dec-phase-dropping .gg-dec-depth { animation:ggDecDepth 1.44s cubic-bezier(.26,.36,.36,1) both; }
+  .gg-dec-phase-dropping .gg-dec-shadow { animation:ggDecShadow 1.44s ease-in-out both; }
+  .gg-dec-capsule { position:absolute; inset:0; filter:drop-shadow(1px 2px 0 #34281f85); }
+  .gg-dec-half,.gg-dec-seam { position:absolute; inset:0; border-radius:50%; }
+  .gg-dec-half { border:2px solid #392e25; }
+  .gg-dec-top { clip-path:inset(0 0 48%); background:#ffebc7; }
+  .gg-dec-bottom { clip-path:inset(51% 0 0); background:var(--gg-capsule-color,#629276); }
+  .gg-dec-seam { top:47%; height:7%; border-radius:4px; background:#392e25; }
+  .gg-dec-phase-dropping .gg-dec-capsule { animation:ggDecRoll 1.44s cubic-bezier(.34,.14,.26,1) both; }
+  .gg-dec-top::before { content:''; position:absolute; width:24%; height:9%; left:20%; top:18%; border-radius:50%; background:#fffcf1; transform:rotate(-27deg); }
+
+  .gg-dec-open { position:absolute; z-index:4; left:44%; top:90%; transform:translateX(-50%); margin:0; border:1px solid #f7cf75; border-radius:20px; padding:5px 14px; background:#fff2ce; color:#4e3418; font:800 clamp(11px,2.4vw,15px)/1.3 system-ui,sans-serif; box-shadow:0 3px 0 #88633c; cursor:pointer; white-space:nowrap; }
+  .gg-dec-open::before { content:''; position:absolute; left:50%; bottom:100%; width:100%; height:clamp(35px,8vw,84px); transform:translateX(-50%); }
+  .gg-dec-phase-cracking .gg-dec-top { animation:ggDecLid .91s cubic-bezier(.2,.65,.4,1) both; }
+  .gg-dec-phase-cracking .gg-dec-bottom { animation:ggDecBase .91s ease-out both; }
+  .gg-dec-phase-cracking .gg-dec-seam { opacity:0; }
+  .gg-dec-burst { position:absolute; z-index:2; left:44%; top:82%; width:38%; aspect-ratio:1; border-radius:50%; background:radial-gradient(closest-side,#fff9e2,#ffd6759e 30%,transparent 80%); animation:ggDecBurst .92s ease-out both; }
+  .gg-dec-caption { position:absolute; top:7%; left:3%; padding:4px 9px; border:1px solid #d7bc7e8a; background:#1b211ee8; color:#fff4cc; border-radius:4px; font-weight:800; font-size:clamp(11px,2.5vw,18px); }
+  .gg-dec-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .gg-dec-finale,.gg-dec-finale-art,.gg-dec-rays,.gg-dec-stars { position:absolute; inset:0; }
+  .gg-dec-finale { overflow:hidden; background:#3c3128; container-type:inline-size; }
+  .gg-dec-finale-art { background-position:center; background-size:cover; background-repeat:no-repeat; }
+  .gg-dec-performance { display:block; position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; }
+  .gg-dec-santa .gg-dec-finale-art { background-image:url('../assets/december/santa-pose.webp'); }
+  .gg-dec-santa .gg-dec-finale { background:#3c5540; }
+  .gg-dec-santa .gg-dec-finale-art,.gg-dec-satan .gg-dec-finale-art { left:auto; width:66.667%; }
+  .gg-dec-satan .gg-dec-finale { background:#903e35; }
+  .gg-dec-satan .gg-dec-finale-art { background-image:url('../assets/december/satan-pose.webp'); }
+  .gg-dec-normal .gg-dec-finale-art { background:url('../assets/december/holiday-machine.webp') center/cover no-repeat; filter:brightness(.55); }
+  .gg-dec-rays { background:radial-gradient(circle at 50% 52%,#ffea9c66,transparent 48%); animation:ggDecReveal .65s ease-out both; pointer-events:none; }
+  .gg-dec-stars i { position:absolute; left:50%; top:62%; color:#ffdc77; font-size:clamp(17px,4vw,34px); text-shadow:0 0 5px #e29936; animation:ggDecStar 1.25s ease-out both; }
+  .gg-dec-award { position:absolute; left:50%; top:64%; transform:translate(-50%,-50%); width:21%; aspect-ratio:1; display:grid; place-items:center; }
+
+  .gg-dec-ticket { position:relative; display:grid; place-items:center; width:134%; color:#7c4026; border-radius:4%; box-shadow:0 7px 15px #21132680; animation:ggDecLetter .74s ease-out both; aspect-ratio:1.9; border:3px double #bc954e; background:repeating-linear-gradient(0deg,transparent 0 7px,#ad905e10 8px),#ffebbb; font:800 clamp(10px,2.3vw,17px)/1 Georgia,serif; letter-spacing:.13em; }
+  .gg-dec-finale-title,.gg-dec-login-poster { color:#fff6d7; }
+  .gg-dec-finale-title { position:absolute; inset:auto 0 0; padding:8% 4% 3%; background:linear-gradient(transparent,#1d1823ee); }
+  .gg-dec-finale-title h4 { margin:0; font:bold clamp(20px,5vw,38px)/1.3 'Yu Mincho',serif; letter-spacing:.06em; }
+  .gg-dec-santa .gg-dec-finale-title,.gg-dec-satan .gg-dec-finale-title { inset:0 auto 0 0; width:33.333%; display:grid; align-content:center; justify-items:center; padding:0; text-align:center; background:none; }
+  .gg-dec-santa .gg-dec-finale-title h4,.gg-dec-satan .gg-dec-finale-title h4 { color:#ffedc7; font-size:clamp(19px,7.1cqw,64px); line-height:1.25; letter-spacing:.01em; white-space:nowrap; }
+  .gg-dec-santa .gg-dec-finale-title small,.gg-dec-satan .gg-dec-finale-title small { display:block; margin-bottom:.65em; color:#ffedc7; font:700 clamp(10px,2.5cqw,22px)/1.4 system-ui,sans-serif; letter-spacing:.08em; }
+  .gg-dec-santa .gg-dec-finale-title h4 { font-size:clamp(16px,5.8cqw,50px); }
+  .gg-dec-compact { margin-bottom:24px; border-radius:12px; overflow:hidden; }
+  .gg-dec-login-poster { display:flex; flex-direction:column; align-items:center; padding-bottom:9px; background:#324e3a; }
+  .gg-dec-login-poster::before { content:''; display:block; width:100%; aspect-ratio:2; margin-bottom:7px; background:url('../assets/december/santa-satan.webp') center/cover; }
+  .gg-dec-outcomes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:14px 8px 8px; }
+  .gg-dec-outcomes div+div { border-left:1px solid #d9c9ac; }
+  .gg-dec-outcomes strong,.gg-dec-outcomes span { display:block; }
+  .gg-dec-outcomes strong { font:700 clamp(19px,4vw,28px) Georgia,serif; color:#304b40; }
+  .gg-dec-outcomes div:nth-child(2) strong { color:#963a31; }
+  .gg-dec-outcomes div:last-child strong { color:#693779; }
+  .gg-dec-outcomes span,.gg-dec-rule { font-size:clamp(10px,2.7vw,13px); line-height:1.5; }
+  .gg-dec-rule { margin:8px 12px 0; color:#64525c; }
+  .gg-dec-result { margin:12px 18px 0; overflow-wrap:anywhere; }
+  .gg-dec-result strong { font-size:clamp(17px,4vw,23px); }
+  .gg-dec-result p { margin:5px 0 0; font-size:13px; }
+  .gg-satan-label { display:block; width:fit-content; font-size:12px; font-weight:700; border-radius:6px; padding:3px 7px; margin:0 0 4px; background:#efe1f4; color:#632d73; }
+  .gg-dec-wallet summary { cursor:pointer; }
+  @keyframes ggDecTumble {
+    0%,100% { transform:translate(-50%,-50%) rotate(var(--tilt)); }
+    20% { transform:translate(calc(-50% + var(--direction)*22%),calc(-50% + var(--bounce)*.78)) rotate(calc(var(--tilt) + var(--direction)*62deg)); }
+    44% { transform:translate(calc(-50% + var(--direction)*37%),-49%) rotate(calc(var(--tilt) + var(--direction)*89deg)); }
+    64% { transform:translate(calc(-50% - var(--direction)*19%),calc(-50% + var(--bounce)*.46)) rotate(calc(var(--tilt) - var(--direction)*31deg)); }
+    85% { transform:translate(calc(-50% - var(--direction)*9%),-51%) rotate(calc(var(--tilt) - var(--direction)*14deg)); }
+  }
+  @keyframes ggDecCabinet { 25%{transform:translateX(-.22%) rotate(-.18deg)} 75%{transform:translateX(.22%) rotate(.18deg)} }
+  @keyframes ggDecRatchet { 0%{transform:translateX(-50%) rotate(38deg)} 28%{transform:translateX(-50%) rotate(145deg)} 36%{transform:translateX(-50%) rotate(137deg)} 68%{transform:translateX(-50%) rotate(310deg)} 75%{transform:translateX(-50%) rotate(302deg)} 100%{transform:translateX(-50%) rotate(398deg)} }
+  @keyframes ggDecTravel { from{transform:translateX(79%)} to{transform:translateX(0)} }
+  @keyframes ggDecBounce {
+    0% { transform:translateY(-103%); animation-timing-function:cubic-bezier(.33,0,.67,.33); }
+    41% { transform:translateY(0); animation-timing-function:cubic-bezier(.33,.67,.67,1); }
+    58% { transform:translateY(-25%); animation-timing-function:cubic-bezier(.33,0,.67,.33); }
+    75%,100% { transform:translateY(0); }
+  }
+  @keyframes ggDecDepth { 0%{transform:scale(.31)} 41%{transform:scale(.78)} 100%{transform:scale(1)} }
+  @keyframes ggDecShadow { 0%{opacity:0;transform:scale(.3)} 41%{opacity:.9;transform:scale(.78)} 58%{opacity:.51;transform:scale(.65)} 78%,100%{opacity:1;transform:scale(1)} }
+  @keyframes ggDecRoll { from{transform:rotate(148deg)} to{transform:rotate(0)} }
+
+  @keyframes ggDecLid { 30%{transform:translateY(-7%) rotate(-8deg)} to{transform:translate(-50%,-120%) rotate(-45deg);opacity:0} }
+  @keyframes ggDecBase { 30%{transform:translateY(5%)} to{transform:translate(26%,33%) rotate(22deg);opacity:0} }
+  @keyframes ggDecBurst { from{opacity:0;transform:translate(-50%,-50%) scale(.12)} 46%{opacity:.95} to{opacity:0;transform:translate(-50%,-50%) scale(1.5)} }
+
+
+  @keyframes ggDecReveal { from{opacity:.1} 50%{opacity:1} to{opacity:.7} }
+  @keyframes ggDecLetter { from{opacity:0;transform:translateY(55%) scale(.35) rotate(-22deg)} 70%{opacity:1;transform:scale(1.12) rotate(7deg)} to{transform:rotate(-4deg)} }
+  @keyframes ggDecStar { from{opacity:1;transform:rotate(calc(var(--n)*45deg)) translateY(-20px) scale(.35)} to{opacity:0;transform:rotate(calc(var(--n)*45deg)) translateY(clamp(-140px,-16vw,-60px)) scale(1.15)} }
+  @media(max-width:420px){.gg-dec-marquee { min-height:58px; padding:6px 64px; }.gg-dec-sound,.gg-dec-skip { padding:5px 7px; right:5px; font-size:10px; }}
+  @media(prefers-reduced-motion:reduce){ .gg-dec-hero *, .gg-dec-hero *::before, .gg-dec-hero *::after { animation:none!important; } .gg-dec-performance { display:none; } .gg-dec-stars { display:none; } }
+
+
 `;
 const styles = {
   app: {

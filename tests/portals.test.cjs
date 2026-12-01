@@ -34,6 +34,13 @@ for(const [date,admin,expected] of [
 }
 assert.equal(vm.runInContext(`studentSeasonTheme(${Date.parse('2026-10-31T23:59:59+09:00')},false)`,seasonal),'halloween-theme');
 assert.equal(vm.runInContext(`studentSeasonTheme(${Date.parse('2026-11-01T00:00:00+09:00')},false)`,seasonal),'november-theme');
-assert.equal(vm.runInContext(`studentSeasonTheme(${Date.parse('2026-12-01T00:00:00+09:00')},false)`,seasonal),undefined);
+assert.equal(vm.runInContext(`studentSeasonTheme(${Date.parse('2026-12-01T00:00:00+09:00')},false)`,seasonal),'december-theme');
 console.log('PASS: November design active only November 1–30, 2026 JST; no overlap or teacher theme');
 
+
+for(const [date,admin,expected] of [
+ ['2026-11-30T23:59:59.999+09:00',false,false],['2026-12-01T00:00:00+09:00',false,true],
+ ['2026-12-31T23:59:59.999+09:00',false,true],['2027-01-01T00:00:00+09:00',false,false],
+ ['2026-12-24T12:00:00+09:00',true,false],['2027-12-01T00:00:00+09:00',false,false]]){
+ assert.equal(seasonal.isDecemberSeason(Date.parse(date),admin),expected);
+}
