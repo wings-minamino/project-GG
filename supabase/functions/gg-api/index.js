@@ -148,17 +148,17 @@ function view(row,session) {
 function decemberProbabilities(date) {
   if (typeof date !== 'string' || !/^2026-12-(0[1-9]|[12][0-9]|3[01])$/.test(date)) return null;
   const day = Number(date.slice(-2));
-  // JST calendar dates come from todayStr(). Santa rises from 10% to 50% by
-  // Christmas; Satan stays at 20%. December 26 restores the base odds.
-  const santa = day <= 25 ? Math.round(10 + (day - 1) * 40 / 24) : 10;
-  return {normal:80 - santa, santa, satan:20};
+  // Japan-local calendar days from todayStr(). Santa gains share from Satan;
+  // the normal share is fixed. The opening mix returns after Christmas Day.
+  const santa = day <= 25 ? Math.round(5 + (day - 1) * 15 / 24) : 5;
+  return {normal:60, santa, satan:40 - santa};
 }
 
 function decemberOutcome(date, roll) {
   const odds = decemberProbabilities(date);
   if (!odds) return null;
   if (roll < odds.normal / 100) return 'normal';
-  return roll < 0.8 ? 'santa' : 'satan';
+  return roll < (odds.normal + odds.santa) / 100 ? 'santa' : 'satan';
 }
 
 function doubleMissionWork(text) {
