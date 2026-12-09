@@ -110,12 +110,12 @@ async function call(body,token){if(body.action==='login'&&body.number!==undefine
  assert.equal(vm.runInContext("coinSummary(sample,'s1').total",ctx),16);
  assert.equal(vm.runInContext("stampsForStudentMonth(sample.draws,'s1','2026-11')",ctx),5);
  assert.equal((await call({action:'deliver_coin',requestId:'after-end-delivery',id:row.data.halloweenCoins.entries.at(-1).id},admin)).status,200);
- // The December event uses the same authenticated API, daily limit, and coin delivery ledger.
+ // The December event grants a prize ticket through the same authenticated API and daily limit.
  const counts={normal:0,santa:0,satan:0};
  for(let bucket=0;bucket<100;bucket++)counts[ctx.decemberOutcome('2026-12-01',(bucket+.5)/100)]++;
- assert.deepEqual(counts,{normal:70,santa:10,satan:20});
- assert.equal(ctx.decemberOutcome('2026-12-01',.7),'santa');
- assert.equal(ctx.decemberOutcome('2026-12-01',.8),'satan');
+ assert.deepEqual(counts,{normal:60,santa:5,satan:35});
+ assert.equal(ctx.decemberOutcome('2026-12-01',.6),'santa');
+ assert.equal(ctx.decemberOutcome('2026-12-01',.65),'satan');
  assert.equal(ctx.doubleMissionWork('eトレ１回分'),'eトレ2回分');
  assert.equal(ctx.doubleMissionWork('英単語を10個覚える'),'英単語を20個覚える');
  for(const task of ['第1問を解く','教科書の5ページを読む','英語を読んで要約する','問3を2回解く']){
@@ -132,18 +132,20 @@ async function call(body,token){if(body.action==='login'&&body.number!==undefine
  assert.equal(normal.result.decemberOutcome,'normal');
  assert.equal(normal.result.missionText,'eトレを１回分やる');
  assert.equal(normal.result.deadline,'2026-12-02');
- roll=0xc0000000;collide=true;
+ roll=Math.floor(.62*4294967296);collide=true;
  const santa=await draw('santa');
  assert.equal(santa.result.decemberOutcome,'santa');
- assert.equal(santa.result.status,'コイン当選');
+ assert.equal(santa.result.status,'チケット当選');
+ assert.equal(santa.result.ticketReward,true);
+ assert.equal(santa.result.coinReward,undefined);
  row.requests=[];
  assert.equal((await draw('santa')).result.id,santa.result.id);
- const gifts=()=>row.data.halloweenCoins.entries.filter(e=>e.source==='santa');
+ const gifts=()=>row.data.rewardShop.tickets.filter(e=>e.source==='santa');
  assert.equal(gifts().length,1);
  assert.equal(gifts()[0].drawId,santa.result.id);
- assert.equal((await call({action:'get'},other)).data.halloweenCoins.entries.some(e=>e.source==='santa'),false);
- assert.equal((await call({action:'deliver_coin',requestId:'dec-deliver',id:gifts()[0].id},admin)).status,200);
- assert.ok(gifts()[0].deliveredAt);
+ assert.equal((await call({action:'get'},other)).data.rewardShop.tickets.some(e=>e.source==='santa'),false);
+ assert.equal((await call({action:'get'},student)).data.rewardShop.balance.availableTickets,1);
+ assert.equal(gifts()[0].usedAt,null);
  roll=0xffffffff;
  // A losing CAS must read back the lock before a second device can create another draw.
  const races=await Promise.all([draw('satan-a'),draw('satan-b')]);
@@ -186,7 +188,7 @@ async function call(body,token){if(body.action==='login'&&body.number!==undefine
  await adminSave('jan-approve',d=>{d.draws.find(x=>x.id===last.result.id).status='承認済み';});
  const january=await draw('after-december',relog);
  assert.equal(january.result.decemberOutcome,undefined);assert.equal(january.result.coinReward,undefined);
- console.log('PASS: December odds, quantities, JST boundaries, coin delivery, collision, retry, relogin, review, daily limit and January unlock');
+ console.log('PASS: December odds, quantities, JST boundaries, Santa prize tickets, collision, retry, relogin, review, daily limit and January unlock');
  // Frontend uses the same period, carryover, and normal-prize rules as the server.
  const html=fs.readFileSync(root+'/index.html','utf8');
  const clientPolicy=html.slice(html.indexOf('// Preserve October balances'),html.indexOf('function computeEarnedPrizes('));
