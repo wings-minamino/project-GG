@@ -24,6 +24,76 @@ async function settleCoinVisit(row,session){
   }
   fail(409,'ログイン記録を更新中です。もう一度お試しください。');
 }
+function migrateRewardShop(data) {
+  if (!data || data.rewardShop?.schemaVersion === 1) return false;
+  if (data.rewardShop) fail(503, '景品データの形式を確認する必要があります');
+  const prizes = (data.milestonePrizes || []).filter(prize =>
+    typeof prize.name === 'string' && prize.name.trim() &&
+    Number.isSafeInteger(prize.threshold) && prize.threshold > 0
+  ).map(prize => ({
+    id: prize.id, name: prize.name.trim(), image: '', stampCost: prize.threshold,
+    active: true, revision: 1
+  }));
+  const tickets = [];
+  for (const entry of data.halloweenCoins?.entries || []) {
+    if (entry.source !== 'santa' || entry.deliveredAt) continue;
+    const ticket = {
+      id: 'legacy-santa-' + entry.id, studentId: entry.studentId, source: 'santa',
+      drawId: entry.drawId || null, createdAt: entry.createdAt,
+      usedAt: null, exchangeId: null
+    };
+    tickets.push(ticket);
+    entry.replacedByTicketId = ticket.id;
+    const draw = data.draws.find(draw => draw.id === entry.drawId && draw.studentId === entry.studentId);
+    if (draw) {
+      delete draw.coinReward;
+      Object.assign(draw, {ticketReward: true, status: 'チケット当選', missionText: '景品交換チケット1枚プレゼント！'});
+    }
+  }
+  data.rewardShop = {schemaVersion: 1, prizes, tickets, exchanges: []};
+  return true;
+}
+async function settleRewardShop(row) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!row.data || row.data.rewardShop?.schemaVersion === 1) return row;
+    const data = structuredClone(row.data);
+    migrateRewardShop(data);
+    const saved = await db('gg_state?id=eq.1&version=eq.' + row.version, 'PATCH', {version: row.version + 1, data});
+    if (saved.length) return saved[0];
+    row = (await db('gg_state?id=eq.1'))[0];
+  }
+  fail(409, '景品データを更新中です。もう一度お試しください。');
+}
+function rewardBalance(data, studentId) {
+  const totalStamps = data.draws.filter(draw => draw.studentId === studentId && draw.status === '承認済み')
+    .reduce((total, draw) => total + (draw.value || 1), 0);
+  const pastSpending = (data.halloweenCoins?.entries || []).filter(entry => entry.studentId === studentId && entry.source === 'exchange')
+    .reduce((total, entry) => total + entry.stampCost, 0);
+  const shop = data.rewardShop;
+  const spentStamps = pastSpending + shop.exchanges.filter(exchange => exchange.studentId === studentId && exchange.payment === 'stamps')
+    .reduce((total, exchange) => total + exchange.stampCost, 0);
+  return {
+    totalStamps, spentStamps, availableStamps: Math.max(0, totalStamps - spentStamps),
+    availableTickets: shop.tickets.filter(ticket => ticket.studentId === studentId && !ticket.usedAt).length
+  };
+}
+function validatePrize(name, image, stampCost) {
+  const title = typeof name === 'string' ? name.trim() : '';
+  if (!title || title.length > 200) fail(400, '景品名を1〜200文字で入力してください');
+  if (!Number.isSafeInteger(stampCost) || stampCost < 1 || stampCost > 1000000) fail(400, '必要スタンプ数は1〜1000000の整数で入力してください');
+  if (typeof image !== 'string' || image.length > 180000) fail(400, '景品画像のサイズを小さくして、もう一度選んでください');
+  if (image) {
+    const match = image.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
+    if (!match || match[2].length % 4 !== 0) fail(400, '景品画像はJPEG・PNG・WebPで登録してください');
+    let bytes;
+    try { bytes = atob(match[2]); } catch { fail(400, '景品画像を読み込めません。選び直してください'); }
+    const valid = match[1] === 'jpeg' ? bytes.startsWith('\xff\xd8\xff') :
+      match[1] === 'png' ? bytes.startsWith('\x89PNG\r\n\x1a\n') :
+      bytes.startsWith('RIFF') && bytes.slice(8,12) === 'WEBP';
+    if (!valid) fail(400, '景品画像の形式を確認してください');
+  }
+  return {name: title, image, stampCost};
+}
 async function credential(role) {
   const c=(await db('gg_credentials?role=eq.'+role))[0];
   if(!c)fail(503,'ログイン設定を準備中です');
@@ -117,7 +187,7 @@ function view(row,session) {
   if(!row.data) return {version:row.version,data:null};
   const communityGoal=coinCommunityGoal(row.data);
   if(session.role==='admin') return {version:row.version,data:{...row.data,halloweenCoins:{...coinState(row.data),communityGoal}}};
-  const allowed=['halloweenCoins','missions','draws','students','rankPrizes','rankPrizeMonth','rankPrizeHistory','rankRules','rankMonth','studentRanks','rankHistory','milestonePrizes','deliveries','prizeClaims','hiddenMissions','testMissions','achievements','prizeSuggestions','missionSuggestions','lastPromotionYear','dailyPullLimit'];
+  const allowed=['rewardShop','halloweenCoins','missions','draws','students','rankPrizes','rankPrizeMonth','rankPrizeHistory','rankRules','rankMonth','studentRanks','rankHistory','milestonePrizes','deliveries','prizeClaims','hiddenMissions','testMissions','achievements','prizeSuggestions','missionSuggestions','lastPromotionYear','dailyPullLimit'];
   const d=structuredClone(Object.fromEntries(allowed.filter(k=>Object.hasOwn(row.data,k)).map(k=>[k,row.data[k]]))),id=session.student_id;
   d.missionSuggestions=(d.missionSuggestions||[]).filter(x=>x.studentId===id);
   const student=d.students.find(s=>s.id===id);
@@ -142,6 +212,13 @@ function view(row,session) {
     earned: (history.earned || []).filter(award => award.studentId === id)
   }]));
   d.halloweenCoins={stampCost:coinState(row.data).stampCost,entries:coinState(row.data).entries.filter(e=>e.studentId===id),communityGoal};
+  d.rewardShop = {
+    schemaVersion: 1,
+    prizes: row.data.rewardShop.prizes.filter(prize => prize.active).map(({createdRequestId, ...prize}) => prize),
+    tickets: row.data.rewardShop.tickets.filter(ticket => ticket.studentId === id),
+    exchanges: row.data.rewardShop.exchanges.filter(exchange => exchange.studentId === id),
+    balance: rewardBalance(row.data, id)
+  };
   d.hiddenMissions=[]; d.testMissions=[];
   return {version:row.version,data:d};
 }
@@ -178,9 +255,9 @@ function doubleMissionWork(text) {
 
 function drawsAfterAdminSave(submitted, stored = []) {
   const submittedById = new Map(submitted.map(draw => [draw.id, draw]));
-  const protectedDraws = stored.filter(d => d.coinReward || d.photoReward || d.decemberOutcome === 'satan');
+  const protectedDraws = stored.filter(d => d.coinReward || d.ticketReward || d.photoReward || d.decemberOutcome === 'satan');
   const protectedIds = new Set(protectedDraws.map(d => d.id));
-  const ordinary = submitted.filter(d => !d.coinReward && !d.photoReward && !protectedIds.has(d.id));
+  const ordinary = submitted.filter(d => !d.coinReward && !d.ticketReward && d.decemberOutcome !== 'santa' && !d.photoReward && !protectedIds.has(d.id));
   return ordinary.concat(protectedDraws.map(draw => {
     if (draw.decemberOutcome !== 'satan' || draw.status !== '承認待ち') return draw;
     const review = submittedById.get(draw.id);
@@ -219,7 +296,7 @@ export async function handler(req) {
         session={role:'student',student_id:s.id,credential_version:c.version};
       }
       const token=uid()+uid();
-      row=await settleCoinVisit(await settleRankMonths(row),session);
+      row=await settleRewardShop(await settleCoinVisit(await settleRankMonths(row),session));
       await db('gg_sessions','POST',{...session,token_hash:await hash(token),expires_at:new Date(Date.now()+12*3600000).toISOString()});
       return Response.json({...(!b.sessionOnly?view(row,session):{}),token,role:session.role,studentId:session.student_id},{headers});
     }
@@ -241,7 +318,7 @@ export async function handler(req) {
       if(!changed.length)fail(409,'別の管理者が更新しました。もう一度ログインしてください');
       return Response.json({ok:true},{headers});
     }
-    row=await settleCoinVisit(await settleRankMonths((await db('gg_state?id=eq.1'))[0]),session);
+    row=await settleRewardShop(await settleCoinVisit(await settleRankMonths((await db('gg_state?id=eq.1'))[0]),session));
     if(typeof b.action==='string'&&b.action.startsWith('photo_'))return Response.json(await photoAction(b,session,row,{db,limit,todayStr}),{headers});
     if(b.action==='get') return Response.json(session.role==='admin'&&b.version===row.version?{version:row.version,unchanged:true}:view(row,session),{headers});
     if(typeof b.requestId!=='string'||b.requestId.length>100) fail(400,'requestId required');
@@ -259,7 +336,33 @@ export async function handler(req) {
         if(b.action==='save'&&(!data||b.version!==row.version)) fail(409,'別の端末で更新されました。最新情報を確認してもう一度操作してください。');
         validate(b.data);
         // This collection is managed by explicit actions; older clients must not erase it.
-        data=derived({...b.data,halloweenCoins:data?.halloweenCoins||{stampCost:null,entries:[],loginDays:{}},draws:drawsAfterAdminSave(b.data.draws,data?.draws),missionSuggestions:data?.missionSuggestions||[],prizeClaims:data?.prizeClaims||{},rankPrizeMonth:data?.rankPrizeMonth||rewardMonth(),rankPrizeHistory:data?.rankPrizeHistory||{},rankRules:data?.rankRules||null,rankMonth:data?.rankMonth||null,studentRanks:data?.studentRanks||{},rankHistory:data?.rankHistory||{}});
+        data=derived({...b.data,rewardShop:data?.rewardShop,halloweenCoins:data?.halloweenCoins||{stampCost:null,entries:[],loginDays:{}},draws:drawsAfterAdminSave(b.data.draws,data?.draws),missionSuggestions:data?.missionSuggestions||[],prizeClaims:data?.prizeClaims||{},rankPrizeMonth:data?.rankPrizeMonth||rewardMonth(),rankPrizeHistory:data?.rankPrizeHistory||{},rankRules:data?.rankRules||null,rankMonth:data?.rankMonth||null,studentRanks:data?.studentRanks||{},rankHistory:data?.rankHistory||{}});
+        migrateRewardShop(data);
+      } else if (b.action === 'create_prize' || b.action === 'edit_prize') {
+        if (session.role !== 'admin' || !data) fail(403, '管理者のみ操作できます');
+        const priorPrize = b.action === 'create_prize' && data.rewardShop.prizes.find(prize => prize.createdRequestId === b.requestId);
+        if (priorPrize) return Response.json({...view(row,session), result:{id:priorPrize.id, revision:priorPrize.revision}}, {headers});
+        const fields = validatePrize(b.name, b.image, b.stampCost);
+        const shop = data.rewardShop;
+        if (b.action === 'create_prize') {
+          if (shop.prizes.length >= 1000) fail(400, '景品の登録上限に達しています');
+          const prize = {id: uid(), ...fields, active: true, revision: 1, createdRequestId:b.requestId};
+          shop.prizes.push(prize);
+          result = {id:prize.id, revision:prize.revision};
+        } else {
+          const prize = shop.prizes.find(prize => prize.id === b.id);
+          if (!prize) fail(404, '景品が見つかりません。一覧を確認してください');
+          if (b.expectedRevision !== prize.revision) fail(409, '景品が別の端末で変更されました。最新の内容で開き直してください');
+          if (typeof b.active !== 'boolean') fail(400, '景品の表示設定を確認してください');
+          Object.assign(prize, fields, {active: b.active, revision: prize.revision + 1});
+          result = {id:prize.id, revision:prize.revision};
+        }
+      } else if (b.action === 'deliver_prize_exchange') {
+        if (session.role !== 'admin' || !data) fail(403, '管理者のみ操作できます');
+        const exchange = data.rewardShop.exchanges.find(exchange => exchange.id === b.id);
+        if (!exchange) fail(404, '景品の交換記録が見つかりません');
+        if (!exchange.deliveredAt) exchange.deliveredAt = new Date().toISOString();
+        result = exchange;
       } else if(b.action==='create_gacha_mission') {
         if(session.role!=='admin'||!data)fail(403,'管理者のみ操作できます');
         const text=typeof b.text==='string'?b.text.trim():'';
@@ -311,6 +414,7 @@ export async function handler(req) {
         if(session.role!=='admin'||!data)fail(403,'管理者のみ操作できます');
         const e=coinState(data).entries.find(e=>e.id===b.id);
         if(!e)fail(404,'コインの記録がありません');
+        if(e.replacedByTicketId)fail(409,'景品交換チケットに引き継がれています。景品の交換履歴を確認してください');
         if(!e.deliveredAt)e.deliveredAt=new Date().toISOString();
       } else if(b.action==='import_students') {
         if(session.role!=='admin'||!data)fail(403,'管理者のみ操作できます');
@@ -366,11 +470,13 @@ export async function handler(req) {
           const missions=data.missions.filter(m=>isMissionEligible(m,student.grade,id));
           if(!missions.length) fail(400,'対象のミッションがありません');
           if(data.dailyPullLimit>0&&data.draws.filter(d=>d.studentId===id&&d.drawnAt===date&&!d.issuedByAdmin&&!d.hidden).length>=data.dailyPullLimit) fail(400,'今日のガチャ回数の上限です');
-          if(outcome==='santa'||(!outcome&&coinRoll<coinChance(data,id,date))) {
-            const santa=outcome==='santa';
-            result={id:uid(),studentId:id,missionId:santa?'december-santa':'halloween-coin',missionText:'お菓子ガチャコイン1枚プレゼント！',status:'コイン当選',coinReward:true,color:'#e9aa21',drawnAt:date,approvedAt:null,deadline:null};
+          if (outcome === 'santa') {
+            result = {id:uid(), studentId:id, missionId:'december-santa', missionText:'景品交換チケット1枚プレゼント！', status:'チケット当選', ticketReward:true, color:'#e9aa21', drawnAt:date, approvedAt:null, deadline:null};
+            data.rewardShop.tickets.push({id:uid(), studentId:id, source:'santa', drawId:result.id, createdAt:new Date().toISOString(), usedAt:null, exchangeId:null});
+          } else if (!outcome && coinRoll < coinChance(data,id,date)) {
+            result={id:uid(),studentId:id,missionId:'halloween-coin',missionText:'お菓子ガチャコイン1枚プレゼント！',status:'コイン当選',coinReward:true,color:'#e9aa21',drawnAt:date,approvedAt:null,deadline:null};
             const c=data.halloweenCoins ||= {stampCost:null,entries:[],loginDays:{}};
-            c.entries.push({id:uid(),studentId:id,source:santa?'santa':'gacha',stampCost:0,drawId:result.id,createdAt:new Date().toISOString(),deliveredAt:null});
+            c.entries.push({id:uid(),studentId:id,source:'gacha',stampCost:0,drawId:result.id,createdAt:new Date().toISOString(),deliveredAt:null});
           } else {
             const m=missions[Math.floor(missionRoll*missions.length)], satan=outcome==='satan';
             result={id:uid(),studentId:id,missionId:m.id,missionText:satan?doubleMissionWork(m.text):m.text,status:'進行中',color:satan?'#783f99':randomCapsuleColor(),drawnAt:date,deadline:!satan&&m.deadlineDays?addDays(date,m.deadlineDays):null,value:m.stampReward||1,approvedAt:null};
@@ -378,6 +484,32 @@ export async function handler(req) {
           if(outcome)result.decemberOutcome=outcome;
           result.drawRequestId=b.requestId;
           data.draws.push(result);
+        } else if (b.action === 'exchange_prize') {
+          const shop = data.rewardShop;
+          const previous = shop.exchanges.find(exchange => exchange.studentId === id && exchange.requestId === b.requestId);
+          if (previous) return Response.json({...view(row,session), result:previous}, {headers});
+          const prize = shop.prizes.find(prize => prize.id === b.prizeId && prize.active);
+          if (!prize) fail(404, 'この景品は現在交換できません。一覧を確認してください');
+          if (b.expectedRevision !== prize.revision) fail(409, '景品の内容が変更されました。最新の内容を確認してください');
+          if (!['stamps','ticket'].includes(b.payment)) fail(400, '交換方法を選んでください');
+          const balance = rewardBalance(data, id);
+          let ticket = null;
+          if (b.payment === 'stamps') {
+            if (b.expectedAvailableStamps !== balance.availableStamps) fail(409, 'スタンプ数が変わりました。最新の残数を確認してください');
+            if (balance.availableStamps < prize.stampCost) fail(403, '交換に使えるスタンプが足りません');
+          } else {
+            ticket = shop.tickets.find(ticket => ticket.id === b.ticketId && ticket.studentId === id);
+            if (!ticket || ticket.usedAt) fail(409, 'この景品交換チケットは使えません。最新の残数を確認してください');
+          }
+          const createdAt = new Date().toISOString();
+          const exchange = {
+            id:uid(), studentId:id, prizeId:prize.id, prizeName:prize.name,
+            payment:b.payment, stampCost:b.payment === 'stamps' ? prize.stampCost : 0,
+            ticketId:ticket?.id || null, createdAt, deliveredAt:null, requestId:b.requestId
+          };
+          if (ticket) Object.assign(ticket, {usedAt:createdAt, exchangeId:exchange.id});
+          shop.exchanges.push(exchange);
+          result = exchange;
         } else if(b.action==='exchange_coin') {
           if(!coinSeason())fail(403,'コインへの交換は11月25日までです');
           const c=coinState(data),summary=coinSummary(data,id);
@@ -398,6 +530,7 @@ export async function handler(req) {
           data.prizeClaims=data.prizeClaims||{};
           if(data.deliveries[key]) fail(409,'この景品は受け取り済みです');
           if(!data.prizeClaims[key]) {
+            if(b.type==='milestone'&&b.month>='2026-12')fail(403,'景品ページでスタンプを使って交換してください');
             if(b.type==='milestone'&&coinMilestonesPaused(b.month))fail(403,'対象期間のスタンプ景品はお菓子ガチャコインに変更されています');
             if(b.type==='milestone'&&!milestoneClaimOpen(b.month))fail(403,'スタンプ景品の申請期限は翌月10日までです');
             const choices=b.type==='rank'?(data.rankPrizeHistory?.[b.month]?.earned||[]):computeEarnedPrizes(data.draws,data.students,{},data.milestonePrizes,b.month);

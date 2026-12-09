@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2Unxw2h67a3O2shSYYZfKbF80nOZfn9rK/xTsvnUxN0=' 'sha256-NfT5dPSyvNRNpzljNH+JUuNB+DkJ5EmCJ9Tia5j2bw0=' 'sha256-zr2TttG+C99UEdYlOWcozlRoMJxN4SlUraRzx2gcO0M='; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src https://phswoncmibtmihpmlvdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2Unxw2h67a3O2shSYYZfKbF80nOZfn9rK/xTsvnUxN0=' 'sha256-NfT5dPSyvNRNpzljNH+JUuNB+DkJ5EmCJ9Tia5j2bw0=' 'sha256-12djno78oTOv/UPAMuY0YSAUYz/bdTqUuVzOVgUx/R4='; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src https://phswoncmibtmihpmlvdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>プロジェクトGG 講師用</title>
@@ -705,6 +705,7 @@ function GachaMissionApp() {
   const [deliveries, setDeliveries] = useState({});
   const [prizeClaims,setPrizeClaims] = useState({});
   const [halloweenCoins,setHalloweenCoins]=useState({stampCost:null,entries:[]});
+  const [rewardShop,setRewardShop]=useState(null);
   const [hiddenMissions, setHiddenMissions] = useState(initialHiddenMissions);
   const [testMissions, setTestMissions] = useState(initialTestMissions);
   const [achievements, setAchievements] = useState([]);
@@ -759,8 +760,6 @@ function GachaMissionApp() {
   const [studentSearchQuery, setStudentSearchQuery] = useState("");
   const [studentSortBy, setStudentSortBy] = useState("number");
   const [studentFormError, setStudentFormError] = useState("");
-  const [newMilestoneThreshold, setNewMilestoneThreshold] = useState("");
-  const [newMilestoneName, setNewMilestoneName] = useState("");
   const [newHiddenName, setNewHiddenName] = useState("");
   const [newHiddenType, setNewHiddenType] = useState("streak_days");
   const [newHiddenValue, setNewHiddenValue] = useState("");
@@ -895,6 +894,7 @@ function GachaMissionApp() {
     next.lastPromotionYear=data.lastPromotionYear; setLastPromotionYear(data.lastPromotionYear);
     next.dailyPullLimit=data.dailyPullLimit; setDailyPullLimit(data.dailyPullLimit);
     next.halloweenCoins=data.halloweenCoins||{stampCost:null,entries:[]};setHalloweenCoins(next.halloweenCoins);
+    setRewardShop(data.rewardShop || null);
     cloud.current.baseline=JSON.stringify(next);
     latest.current=next;
     setNeedsImport(false);setLoaded(true);setSaveError(false);
@@ -955,7 +955,7 @@ function GachaMissionApp() {
       await saveCloud();if(c.pending||JSON.stringify(latest.current)!==c.baseline)return null;
     }
     c.busy=true;setSyncBusy(true);setSyncMessage('保存中…');
-    const body={action,...extra,requestId:crypto.randomUUID()};
+    const body={action,...extra,requestId:extra.requestId || crypto.randomUUID()};
     c.pending=body;
     try {
       let result;
@@ -1243,21 +1243,6 @@ function GachaMissionApp() {
       [rank]: value
     });
   }
-  function addMilestonePrize() {
-    const threshold = Number(newMilestoneThreshold);
-    const name = newMilestoneName.trim();
-    if (!threshold || threshold <= 0 || !name) return;
-    setMilestonePrizes([...milestonePrizes, {
-      id: uid("ms"),
-      threshold,
-      name
-    }]);
-    setNewMilestoneThreshold("");
-    setNewMilestoneName("");
-  }
-  function removeMilestonePrize(id) {
-    setMilestonePrizes(milestonePrizes.filter(m => m.id !== id));
-  }
   function toggleDelivery(key) {
     setDeliveries(prev => {
       const next = {
@@ -1320,19 +1305,16 @@ function GachaMissionApp() {
     setConvertState(null);
     setConvertValue("");
   }
-  function confirmConvert() {
+  async function confirmConvert() {
     if (!convertState) return;
     const suggestion = prizeSuggestions.find(s => s.id === convertState.id);
     if (!suggestion) return;
     if (convertState.mode === "stamp") {
       const threshold = Number(convertValue);
-      if (!threshold || threshold <= 0) return;
-      setMilestonePrizes([...milestonePrizes, {
-        id: uid("ms"),
-        threshold,
-        name: suggestion.text
-      }]);
-      setPrizeSuggestions(prizeSuggestions.map(s => s.id === suggestion.id ? {
+      if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 1000000) return;
+      const saved=await studentAction('create_prize',{name:suggestion.text,image:'',stampCost:threshold,requestId:'prize-suggestion-'+suggestion.id});
+      if (!saved) return;
+      setPrizeSuggestions(current=>current.map(s => s.id === suggestion.id ? {
         ...s,
         status: "採用(スタンプ景品)",
         resolvedAt: todayStr()
@@ -1364,7 +1346,7 @@ function GachaMissionApp() {
     return missions.filter(m => isMissionEligible(m, currentStudent?.grade, currentStudentId)).length;
   }, [missions, students, currentStudentId]);
   const myTodayPullCount = useMemo(() => draws.filter(d => d.studentId === currentStudentId && d.drawnAt === todayStr() && !d.issuedByAdmin && !d.hidden).length, [draws, currentStudentId]);
-  const myActive = myDraws.filter(d => !d.coinReward && d.status !== "承認済み" && !isDrawOverdue(d));
+  const myActive = myDraws.filter(d => !d.coinReward && !d.ticketReward && d.status !== "承認済み" && !isDrawOverdue(d));
   const myStampsThisMonth = useMemo(() => currentStudentId ? stampsForStudentMonth(draws, currentStudentId, studentMonth) : 0, [draws, currentStudentId, studentMonth]);
   const myMilestoneStampsThisMonth = useMemo(() => currentStudentId ? milestoneStampsForStudentMonth(draws,currentStudentId,studentMonth) : 0,[draws,currentStudentId,studentMonth]);
   const pendingApprovals = useMemo(() => draws.filter(d => d.status === "承認待ち").sort((a, b) => a.drawnAt.localeCompare(b.drawnAt)), [draws]);
@@ -1429,20 +1411,19 @@ function GachaMissionApp() {
     });
     return map;
   }, [earnedThisDistMonth]);
-  const undeliveredCount = earnedThisDistMonth.filter(e => !deliveries[deliveryKey(e.studentId, distMonth, e.type, e.ref)]).length;
+  const undeliveredCount = earnedThisDistMonth.filter(e => !deliveries[deliveryKey(e.studentId, distMonth, e.type, e.ref)]).length + (rewardShop?.exchanges || []).filter(entry => !entry.deliveredAt).length;
   const myEarnedThisMonth = useMemo(() => {
     if(!currentStudentId)return [];
     const previous=shiftMonth(studentMonth,-1);
     const earned=[
       ...earnedForMonth(studentMonth).filter(e=>e.type==='milestone').map(e=>({...e,month:studentMonth})),
       ...earnedForMonth(previous).map(e=>({...e,month:previous}))
-    ].filter(e=>e.studentId===currentStudentId&&(e.type==='rank'||milestoneClaimOpen(e.month)));
+    ].filter(e=>e.studentId===currentStudentId&&(e.type==='rank'||(e.month<'2026-12'&&milestoneClaimOpen(e.month))));
     const map=new Map(earned.map(e=>[deliveryKey(e.studentId,e.month,e.type,e.ref),e]));
     Object.values(prizeClaims).filter(e=>e.studentId===currentStudentId&&(e.type==='rank'?shiftMonth(e.month,1)===studentMonth:e.month===studentMonth||e.month===previous)).forEach(e=>map.set(deliveryKey(e.studentId,e.month,e.type,e.ref),e));
     return [...map.values()];
   },[draws,students,rankPrizeHistory,milestonePrizes,studentMonth,currentStudentId,prizeClaims,deliveries,suggestionNow]);
-  const coinPanel=React.createElement(HalloweenCoinPanel,{coins:halloweenCoins,draws,studentId:currentStudentId,onAction:studentAction});
-  const coinSpent=coinSpentForMonth(draws,halloweenCoins,currentStudentId,studentMonth);
+  const rewardShortcut=React.createElement(RewardWallet,{shop:rewardShop,compact:true,onOpen:()=>setStudentTab('prize')});
   const studentRankPanel=React.createElement(StudentRankCard,{rules:rankRules,level:studentRanks[currentStudentId]||0,count:stampsForStudentMonth(draws,currentStudentId,currentMonthKey()),history:rankHistory,studentId:currentStudentId});
   const myUnseenAchievement = useMemo(() => currentStudentId ? achievements.find(a => a.studentId === currentStudentId && !a.seen) : null, [achievements, currentStudentId]);
   const myAchievements = useMemo(() => currentStudentId ? achievements.filter(a => a.studentId === currentStudentId).sort((a, b) => b.achievedAt.localeCompare(a.achievedAt)) : [], [achievements, currentStudentId]);
@@ -1516,7 +1497,7 @@ function GachaMissionApp() {
       ...styles.main,
       padding: isMobile ? "14px 14px" : "22px 26px"
     }
-  }, role === "student" ? /*#__PURE__*/React.createElement("div", {className:"gg-student-content"}, isHalloweenSeason(suggestionNow)&&React.createElement(HalloweenBanner), React.createElement(CoinCommunityGoal,{coins:halloweenCoins,studentId:currentStudentId}), /*#__PURE__*/React.createElement("div", {
+  }, role === "student" ? /*#__PURE__*/React.createElement("div", {className:"gg-student-content"}, isHalloweenSeason(suggestionNow)&&React.createElement(HalloweenBanner), /*#__PURE__*/React.createElement("div", {
     className:"gg-student-tabs",
     style: styles.studentTabs
   }, /*#__PURE__*/React.createElement("button", {
@@ -1528,7 +1509,7 @@ function GachaMissionApp() {
     style: studentTab === "prize" ? styles.subTabActive : styles.subTab,
     onClick: () => setStudentTab("prize")
   }, "\u666F\u54C1"), React.createElement('button',{className:studentTab==='ranking'?'gg-tab-active':'gg-tab-inactive',style:studentTab==='ranking'?styles.subTabActive:styles.subTab,onClick:()=>setStudentTab('ranking')},'ランキング')), studentTab==='ranking' ? React.createElement(StudentRankingView,{rankPanel:studentRankPanel,draws,students,currentStudentId,month:monthKey(new Date(suggestionNow+9*3600000).toISOString()),isMobile}) : studentTab === "mission" ? React.createElement('div',null, /*#__PURE__*/React.createElement(StudentMissionView, {
-    rankPanel:studentRankPanel,coinPanel,coinSpent,coinProgress:studentCoinProgress(halloweenCoins,draws,currentStudentId),photoPanel:suggestionNow<Date.parse('2026-11-01T00:00:00+09:00')?React.createElement(PhotoMissionPanel,{api,onSubmitted:async()=>applyCloud(await api({action:"get"}))}):null,
+    rankPanel:studentRankPanel,rewardShortcut,rewardShop,onOpenPrizes:()=>setStudentTab('prize'),photoPanel:suggestionNow<Date.parse('2026-11-01T00:00:00+09:00')?React.createElement(PhotoMissionPanel,{api,onSubmitted:async()=>applyCloud(await api({action:"get"}))}):null,
     studentName: studentName(currentStudentId),
     missionsAvailable: myEligibleMissionCount,
     dailyPullLimit: dailyPullLimit,
@@ -1547,7 +1528,8 @@ function GachaMissionApp() {
     myAchievements: myAchievements,
     isMobile: isMobile
   }), React.createElement('div',{style:{marginTop:24}},React.createElement(MissionProposalPanel,{admin:false,proposals:missionSuggestions.filter(x=>x.studentId===currentStudentId),onAction:studentAction}))) : /*#__PURE__*/React.createElement(StudentPrizeView, {
-    coinPanel,
+    rewardShop,
+    onRewardAction:studentAction,
     studentMonth: studentMonth,
     setStudentMonth: setStudentMonth,
     myStampsThisMonth: myStampsThisMonth,
@@ -1576,8 +1558,8 @@ function GachaMissionApp() {
         }finally{c.busy=false;}
       }}),React.createElement(StudentCSVImport,{students,onAction:studentAction})),
     photoPanel:React.createElement(PhotoMissionPanel,{admin:true,api}),
-    coinAdminPanel:React.createElement(HalloweenCoinAdmin,{coins:halloweenCoins,students,onAction:studentAction}),
-    coinDistributionPanel:React.createElement(HalloweenCoinAdmin,{coins:halloweenCoins,students,onAction:studentAction,distribution:true}),
+    rewardAdminPanel:React.createElement(RewardAdminPanel,{shop:rewardShop,onAction:studentAction,syncPending:syncBusy || !!cloud.current.pending}),
+    rewardDistributionPanel:React.createElement(RewardDeliveries,{shop:rewardShop,students,onAction:studentAction}),
     rankSystemPanel:React.createElement(RankSettingsPanel,{rules:rankRules,ranks:studentRanks,history:rankHistory,students,onAction:studentAction}),
     missionProposalPanel:React.createElement(MissionProposalPanel,{admin:true,proposals:missionSuggestions,onAction:studentAction}),
     missionProposalCount:missionSuggestions.filter(x=>x.status==='検討中').length,
@@ -1663,12 +1645,6 @@ function GachaMissionApp() {
     schoolOptions: schoolOptions,
     updateRankPrize: updateRankPrize,
     milestonePrizes: milestonePrizes,
-    newMilestoneThreshold: newMilestoneThreshold,
-    setNewMilestoneThreshold: setNewMilestoneThreshold,
-    newMilestoneName: newMilestoneName,
-    setNewMilestoneName: setNewMilestoneName,
-    addMilestonePrize: addMilestonePrize,
-    removeMilestonePrize: removeMilestonePrize,
     distMonth: distMonth,
     setDistMonth: setDistMonth,
     distByStudent: distByStudent,
@@ -1956,9 +1932,16 @@ function decemberSound(context,phase,outcome) {
   return ()=>{for(const tone of tones)tone.stop();};
 }
 
-const DECEMBER_SANTA_FILM='../assets/december/santa.mp4';
 const DECEMBER_SATAN_FILM='../assets/december/satan.mp4';
 const DECEMBER_BINDING_FILM='../assets/december/chain-tug.mp4';
+
+function PrizeTicketArtwork({className=''}) {
+  const h=React.createElement;
+  return h('div',{className:'gg-reward-ticket-art '+className,'aria-hidden':true},
+    h('small',null,'景品交換'),
+    h('strong',null,'チケット'),
+    h('span',null,'好きな景品を1つ'));
+}
 
 function DecemberSnow() {
   const h=React.createElement;
@@ -2010,7 +1993,7 @@ function DecemberStage({phase,result,satanLock,onPull,onOpen,onSkip,canPull}) {
     } catch {setSound(false);}
   }
   const captions={waiting:'抽選中…',shaking:'ガラガラガラ…',dropping:'コロン！',ready:'カプセルが出てきた！',cracking:'パカッ！'};
-  const titles={normal:'ミッションが届いた！',santa:'サンタが現れた！',satan:'サタンからの挑戦状'};
+  const titles={normal:'ミッションが届いた！',santa:'景品交換チケットを獲得！',satan:'サタンからの挑戦状'};
   return h('section',{className:'gg-dec-hero'},
     h('div',{className:'gg-dec-marquee'},h('div',null,h('small',null,'12月のミッションガチャ'),h('h3',null,'サンタとサタン')),
       soundSupported&&h('button',{type:'button',className:'gg-dec-sound','aria-pressed':sound,onClick:toggleSound},'効果音 '+(sound?'ON':'OFF'))),
@@ -2028,21 +2011,22 @@ function DecemberStage({phase,result,satanLock,onPull,onOpen,onSkip,canPull}) {
         h('span',{className:'gg-dec-open-lock','aria-hidden':true}),'封印解除！'),
       done&&h('div',{className:'gg-dec-finale'},
         h('div',{className:'gg-dec-finale-art','aria-hidden':true},
-          motionAllowed&&outcome!=='normal'&&h('video',{className:'gg-dec-performance',src:outcome==='santa'?DECEMBER_SANTA_FILM:DECEMBER_SATAN_FILM,muted:true,playsInline:true,autoPlay:true})),
+          motionAllowed&&outcome==='satan'&&h('video',{className:'gg-dec-performance',src:DECEMBER_SATAN_FILM,muted:true,playsInline:true,autoPlay:true}),
+          outcome==='santa'&&h(PrizeTicketArtwork,{className:'gg-dec-gift-ticket'})),
         outcome==='normal'&&h('div',{className:'gg-dec-rays','aria-hidden':true}),
         outcome==='normal'&&h('div',{className:'gg-dec-stars','aria-hidden':true},[0,1,2,3,4,5,6,7].map(i=>h('i',{key:i,style:{'--n':i}},'✦'))),
         outcome==='normal'&&h('div',{className:'gg-dec-award','aria-hidden':true},h('div',{className:'gg-dec-ticket'},'MISSION')),
         h('div',{className:'gg-dec-finale-title'},h('h4',null,outcome==='satan'?
           [h('small',{key:'sender'},'サタンからの'),h('span',{key:'letter'},'挑戦状')]:outcome==='santa'?
-          [h('small',{key:'who'},'サンタが'),h('span',{key:'entry'},'現れた！')]:titles[outcome]))),
+          [h('small',{key:'who'},'サンタからの'),h('span',{key:'ticket'},'チケット'),h('span',{key:'entry'},'獲得！')]:titles[outcome]))),
       h(DecemberSnow),
       playing&&phase!=='waiting'&&h('button',{type:'button',className:'gg-dec-skip',onClick:onSkip},'演出をスキップ'),
       playing&&h('div',{className:'gg-dec-caption','aria-hidden':true},captions[phase])),
     h('div',{className:'gg-dec-sr',role:'status','aria-live':'polite'},done?titles[outcome]:captions[phase]),
     sealed?h('div',{className:'gg-dec-result',role:'status'},h('strong',null,satanLock.missionText),h('p',null,sealMessage)):
-    done?h('div',{className:'gg-dec-result',role:'status'},h('strong',null,outcome==='santa'?'お菓子ガチャコイン 1枚獲得！':result.missionText),
-      h('p',null,outcome==='santa'?'コインは先生から受け取ってね。':outcome==='satan'?'課題の量は通常の2倍。達成を報告して先生が承認すると、次のガチャが引けるよ。':'達成したら先生に報告しよう。')):
-      h('div',{className:'gg-dec-outcomes','aria-label':'ガチャの内容'},[['通常','ミッション'],['サンタ','コイン1枚'],['サタン','課題2倍']].map(([name,label])=>h('div',{key:name},h('strong',null,name),h('span',null,label)))),
+    done?h('div',{className:'gg-dec-result',role:'status'},h('strong',null,outcome==='santa'?'景品交換チケット 1枚獲得！':result.missionText),
+      h('p',null,outcome==='santa'?'景品ページで、好きな景品1つと交換できるよ。':outcome==='satan'?'課題の量は通常の2倍。達成を報告して先生が承認すると、次のガチャが引けるよ。':'達成したら先生に報告しよう。')):
+      h('div',{className:'gg-dec-outcomes','aria-label':'ガチャの内容'},[['通常','ミッション'],['サンタ','景品交換チケット1枚'],['サタン','課題2倍']].map(([name,label])=>h('div',{key:name},h('strong',null,name),h('span',null,label)))),
     !done&&!sealed&&h('p',{className:'gg-dec-rule'},'サタンが出たら、課題を達成して先生が承認するまでガチャはお休み。'));
 }
 
@@ -2200,101 +2184,24 @@ function LoginScreen({
     onClick: submitAdminLogin
   }, "\u30ED\u30B0\u30A4\u30F3"))));
 }
-function studentCoinProgress(coins,draws,studentId) {
-  const entries=(coins.entries||[]).filter(e=>e.studentId===studentId);
-  const total=coinStampTotal(draws,studentId);
-  const spent=entries.filter(e=>e.source==='exchange').reduce((n,e)=>n+e.stampCost,0),available=Math.max(0,total-spent);
-  const active=coinSeason(),cost=coins.stampCost;
-  const ready=!!cost&&available>=cost,remaining=cost?Math.max(0,cost-available):0;
-  const exchangeable=cost?Math.floor(available/cost):0,waiting=entries.filter(e=>!e.deliveredAt).length;
-  return {entries,total,spent,available,active,cost,ready,remaining,exchangeable,waiting};
-}
-function CoinCommunityGoal({coins,studentId,admin=false}) {
-  const h=React.createElement,goal=coins.communityGoal;
-  if(!goal||!Number.isInteger(goal.count)||goal.count<0||!Number.isInteger(goal.target)||goal.target<1)return null;
-  const {count,target}=goal,reached=count>=target,remaining=Math.max(0,target-count);
-  const eligible=isRankingEligible({id:studentId});
-  const contributed=eligible&&(coins.entries||[]).some(e=>e.studentId===studentId&&(e.source==='exchange'||e.source==='gacha'));
-  return h('section',{className:'gg-community-goal'+(reached?' gg-community-complete':''),'aria-label':'みんなでお菓子の種類を増やそう'},
-    h('div',{className:'gg-community-heading'},h('div',null,
-      h('span',{className:'gg-community-eyebrow'},reached?'みんなの目標 達成！':'みんなでチャレンジ'),
-      h('h3',null,reached?'お菓子の種類追加が決定！':`${target}人がコインを獲得したら、お菓子の種類が増える！`)),
-      h('span',{className:'gg-community-icon','aria-hidden':true},reached?'🎉':'🍬')),
-    h('div',{className:'gg-community-numbers'},h('span',null,'1コイン以上獲得 ',h('strong',null,count),` / ${target}人`),h('strong',null,reached?'目標達成！':`あと${remaining}人`)),
-    h('div',{className:'gg-community-track',role:'progressbar','aria-label':'1コイン以上獲得した人数','aria-valuemin':0,'aria-valuemax':target,'aria-valuenow':Math.min(count,target),'aria-valuetext':`${count}人が獲得、目標${target}人`},h('span',{style:{width:Math.min(100,count/target*100)+'%'}})),
-    (admin||eligible||reached)&&h('p',{className:'gg-community-message'},reached?(admin?'目標達成！お菓子の種類を追加し、生徒にお知らせしてください。':'追加するお菓子と開始日は、先生からのお知らせを待ってね。'):admin?'25人に達したら、お菓子の種類を追加する目標です。':contributed?'あなたの1コインも、みんなの目標にカウント済み！':'最初の1コインで、みんなの目標に参加しよう。'),
-    h('p',{className:'gg-community-note'},'スタンプ交換・ガチャ当選のどちらでもOK。1人1カウント。',admin?'確認用アカウントは除外し、受け取り待ちも含みます。':''));
-}
-function coinSourceLabel(entry) {
-  if(entry.source==='santa')return 'サンタからのプレゼント';
-  if(entry.source==='gacha')return 'ガチャ当選';
-  return 'スタンプ'+entry.stampCost+'個で交換';
-}
-function HalloweenCoinPanel({coins,draws,studentId,onAction}) {
-  const h=React.createElement,[busy,setBusy]=useState(false),[message,setMessage]=useState('');
-  const {entries,total,spent,available,active,cost,ready,remaining,exchangeable,waiting}=studentCoinProgress(coins,draws,studentId);
-  if(!active&&!entries.length)return null;
-  if(!active&&(isDecemberSeason()||entries.some(e=>e.source==='santa'))) {
-    return h('section',{className:'gg-coin-panel gg-dec-wallet'},
-      h('h3',null,'お菓子ガチャコイン'),
-      h('p',null,waiting?'先生から受け取り待ち：'+waiting+'枚':'コインはすべて受け取り済みです。'),
-      h('details',null,h('summary',null,'獲得履歴（'+entries.length+'枚）'),
-        h('ul',null,...[...entries].reverse().map(e=>h('li',{key:e.id},
-          new Date(e.createdAt).toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'})+' · '+coinSourceLabel(e)+' · '+(e.deliveredAt?'受け取り済み':'受け取り待ち'))))));
-  }
-  async function exchange(){if(busy)return;setBusy(true);setMessage('');try{if(await onAction('exchange_coin',{expectedCost:cost,expectedSpent:spent}))setMessage('コイン1枚の交換を受け付けました。先生から受け取ってください。');}finally{setBusy(false);}}
-  return h('section',{className:'gg-coin-panel gg-coin-exchange','aria-label':'お菓子ガチャコインの交換'},
-    h('div',{className:'gg-coin-heading'},h('div',null,h('span',{className:'gg-coin-season'},'11月25日まで'),h('h3',null,'お菓子ガチャコインに交換')),h('span',{className:'gg-coin-token','aria-hidden':true},'★')),
-    active?h(React.Fragment,null,
-      h('div',{className:'gg-coin-rate'},h('div',null,h('span',{className:'gg-coin-rate-stamp','aria-hidden':true},'🎃 '),'スタンプ ',h('strong',null,cost||'？'),' 個'),h('span',{className:'gg-coin-arrow','aria-hidden':true},'→'),h('div',null,h('span',{className:'gg-coin-mini','aria-hidden':true},'★'),' コイン ',h('strong',null,'1'),' 枚')),
-      h('div',{className:'gg-coin-progress-card'},
-        h('div',{className:'gg-coin-balance'},h('span',null,'交換に使えるスタンプ'),h('span',null,h('strong',null,available),' 個')),
-        cost?h(React.Fragment,null,
-          cost<=10&&h('div',{className:'gg-november-progress','aria-hidden':true},...Array.from({length:cost},(_,i)=>h('span',{key:i,className:i<available?'':'gg-acorn-unearned'}))),
-          h('div',{className:'gg-coin-progress',role:'progressbar','aria-label':'コイン1枚の交換まで','aria-valuemin':0,'aria-valuemax':cost,'aria-valuenow':Math.min(available,cost)},h('span',{style:{width:Math.min(100,available/cost*100)+'%'}})),
-          h('p',{className:'gg-coin-goal'},ready?h(React.Fragment,null,'交換できるコインは ',h('strong',null,exchangeable),' 枚！'):h(React.Fragment,null,'あと ',h('strong',null,remaining),' 個でコイン1枚！')),
-          h('p',{className:'gg-coin-help'},ready?'下のボタンで1枚ずつ交換しよう':'ミッションを達成してスタンプを集めよう')):
-          h('p',{className:'gg-coin-goal'},'先生が交換条件を準備中')),
-      h('button',{className:'gg-primary gg-coin-exchange-button',disabled:busy||!ready,onClick:exchange},busy?'交換中…':!cost?'交換の準備中':!ready?`あと${remaining}個で交換できるよ`:'★ コイン1枚に交換する',cost&&h('small',null,`スタンプ${cost}個を使います`))):
-      h('p',{className:'gg-coin-goal'},'コイン交換の受付は終了しました'),
-    message&&h('p',{role:'status',className:'gg-coin-success'},'✓ '+message),
-    h('div',{className:'gg-coin-wallet'},h('div',null,h('span',null,'獲得したコイン'),h('strong',null,entries.length,h('small',null,' 枚'))),h('div',{className:waiting?'gg-coin-waiting':''},h('span',null,'先生から受け取り待ち'),h('strong',null,waiting,h('small',null,' 枚')))),
-    waiting>0&&h('p',{className:'gg-coin-pickup'},'🎁 先生に声をかけてコインを受け取ろう！'),
-    h('p',{className:'gg-coin-note'},'10月の未使用スタンプも引き継ぎます。11月25日23:59まで交換できます。'),
-    h('p',{className:'gg-coin-note'},'交換してもランキング・ランク判定用の累計は減りません。'),
-    h('details',{className:'gg-coin-history'},h('summary',null,'対象期間のスタンプ・コイン履歴'),
-      h('p',null,`累計 ${total}個 ／ 交換に使用済み ${spent}個 ／ 使える ${available}個`),
-      entries.length?h('ul',null,...[...entries].reverse().map(e=>h('li',{key:e.id},`${new Date(e.createdAt).toLocaleDateString('ja-JP',{timeZone:'Asia/Tokyo'})} · ${e.source==='gacha'?'ガチャ当選':`スタンプ${e.stampCost}個を使用`} · コイン1枚 · ${e.deliveredAt?'受け取り済み':'先生から受け取り待ち'}`))):h('p',null,'コインの獲得はまだありません。')));
-}
-function HalloweenCoinAdmin({coins,students,onAction,distribution=false}) {
-  const h=React.createElement,[cost,setCost]=useState(coins.stampCost??''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
-  useEffect(()=>setCost(coins.stampCost??''),[coins.stampCost]);
-  async function save(e){e.preventDefault();if(busy)return;setBusy(true);setMessage('');try{if(await onAction('set_coin_cost',{stampCost:Number(cost),expectedCost:coins.stampCost}))setMessage('交換条件を保存しました。');}finally{setBusy(false);}}
-  async function deliver(id){if(busy)return;setBusy(true);try{await onAction('deliver_coin',{id});}finally{setBusy(false);}}
-  if(distribution)return h('section',{className:'gg-coin-panel'},h(CoinCommunityGoal,{coins,admin:true}),h('h3',null,'お菓子ガチャコイン受け渡し'),
-    !(coins.entries||[]).length?h('p',null,'交換・当選はまだありません。'):h('ul',{className:'gg-coin-deliveries'},...[...(coins.entries||[])].sort((a,b)=>Number(!!a.deliveredAt)-Number(!!b.deliveredAt)||a.createdAt.localeCompare(b.createdAt)).map(e=>h('li',{key:e.id},h('span',null,`${students.find(s=>s.id===e.studentId)?.name||'登録のない生徒'} · 1枚 · ${coinSourceLabel(e)}`),h('button',{disabled:busy||!!e.deliveredAt,onClick:()=>deliver(e.id)},e.deliveredAt?'渡し済み ✓':'コイン1枚を渡した')))));
-  if(todayStr().startsWith('2026-12-'))return h('section',{className:'gg-coin-panel'},h('h3',null,'サンタとサタン'),h('p',null,'通常50％、サンタ20％、サタン30％。サンタのコインは「受け渡し」、サタンの達成報告は「承認」で確認できます。'));
-  return h('section',{className:'gg-coin-panel'},h(CoinCommunityGoal,{coins,admin:true}),h('h3',null,'11月25日まで：お菓子ガチャコイン'),
-    h('p',null,'11月25日まで通常スタンプ景品はコイン交換です。10月の未使用分も引き継ぎます。'),
-    h('form',{onSubmit:save},h('label',null,'コイン1枚に必要なスタンプ数 ',h('input',{type:'number',min:1,max:10000,step:1,required:true,value:cost,onChange:e=>setCost(e.target.value),style:{width:90,padding:8}})),h('button',{type:'submit',disabled:busy||!coinSeason()},'保存')),
-    h('p',null,'未設定の間は交換できません。変更後の条件は次の交換から適用され、使用済みスタンプ数は変更しません。交換は11月25日23:59までです（日本時間）。'),
-    h('p',null,'ガチャ当選：基本1％。連続ログイン1日ごとに＋0.5ポイント、最大5％。日本時間で判定し、途切れると1％に戻ります。確率は生徒には非表示です。当選も1日のガチャ回数に含まれます。'),
-    message&&h('p',{role:'status'},message));
-}
-
 function GachaReveal({phase,result,onSkip}) {
   const h=React.createElement;
   if(phase==='idle'||(isDecemberSeason()&&(phase!=='done'||result?.decemberOutcome)))return null;
-  const done=phase==='done',coin=done&&result?.coinReward;
+  const done=phase==='done',ticket=done&&(result?.ticketReward||result?.decemberOutcome==='santa');
   if(isNovemberSeason()&&!done)return null;
   if(done&&(!result||isDrawOverdue(result)))return null;
   const caption={waiting:'ガチャを準備しています…',shaking:'カプセルをまぜまぜ…',dropping:'コロン！カプセルが出てきた！',cracking:'せーの…オープン！'}[phase];
-  return h('section',{className:'gg-reveal gg-reveal-'+phase+(coin?' gg-reveal-coin':''),'aria-label':'ガチャの結果'},
+  return h('section',{className:'gg-reveal gg-reveal-'+phase+(ticket?' gg-reveal-ticket':''),'aria-label':'ガチャの結果'},
     h('div',{className:'gg-reveal-rays','aria-hidden':true}),
     h('div',{className:'gg-reveal-sparkles','aria-hidden':true},...Array.from({length:12},(_,i)=>h('span',{key:i,style:{'--i':i}},i%3===0?'★':'✦'))),
     !done&&h('div',{className:'gg-reveal-capsule','aria-hidden':true,style:{'--capsule-color':result?.color||'#9951df'}},h('span',{className:'gg-capsule-top'}),h('span',{className:'gg-capsule-bottom'}),h('b',{className:'gg-capsule-symbol'},'★')),
     h('div',{className:'gg-reveal-copy',role:'status','aria-live':'polite','aria-atomic':true},
-      done?h(React.Fragment,null,h('span',{className:'gg-reveal-badge'},coin?'SPECIAL BONUS':'MISSION GET!'),h('div',{className:'gg-reveal-icon','aria-hidden':true},coin?'★':isNovemberSeason()?'✦':'🎃'),h('h3',null,coin?'コイン1枚 当選！':'ミッションが届いた！'),h('p',{className:'gg-reveal-mission'},result.missionText),h('p',{className:'gg-reveal-hint'},coin?'お菓子ガチャに挑戦できるよ！先生からコインを受け取ってね。':'クリアしたら「達成を報告」を押してね。')):h('p',{className:'gg-reveal-caption'},caption)),
+      done?h(React.Fragment,null,
+        h('span',{className:'gg-reveal-badge'},ticket?'SPECIAL GIFT':'MISSION GET!'),
+        ticket?h(PrizeTicketArtwork,{className:'gg-reveal-ticket-art'}):h('div',{className:'gg-reveal-icon','aria-hidden':true},isNovemberSeason()?'✦':'🎃'),
+        h('h3',null,ticket?'景品交換チケット1枚 当選！':'ミッションが届いた！'),
+        h('p',{className:'gg-reveal-mission'},result.missionText),
+        h('p',{className:'gg-reveal-hint'},ticket?'景品ページで、好きな景品1つと交換できるよ。':'クリアしたら「達成を報告」を押してね。')):h('p',{className:'gg-reveal-caption'},caption)),
     !done&&phase!=='waiting'&&onSkip&&h('button',{type:'button',className:'gg-reveal-skip',onClick:onSkip},'演出をスキップ'));
 }
 
@@ -2368,21 +2275,22 @@ function missionDeadlineLabel(deadline,today=new Date(Date.now()+9*3600000).toIS
 function orderStudentMissions(draws) {
   return [...draws].sort((a,b)=>Number(b.status==='進行中')-Number(a.status==='進行中')||(a.deadline||'9999').localeCompare(b.deadline||'9999'));
 }
-function participationNextStep({coinProgress:coins,myActive,canPull,limitReached,isAnimating}) {
-  const satan=myActive.find(d=>d.decemberOutcome==='satan');
+function participationNextStep({rewardShop,myActive,canPull,limitReached,isAnimating}) {
+  const satan=myActive.find(draw=>draw.decemberOutcome==='satan');
   if(satan)return {title:satan.status==='承認待ち'?'サタンミッションは先生の承認待ち':'サタンミッションに挑戦中',description:satan.status==='承認待ち'?'先生が承認すると、次のガチャを引けるよ。':satan.missionText,label:'サタンミッションを確認',target:'gg-mission-'+satan.id};
-  const active=orderStudentMissions(myActive).filter(d=>d.status==='進行中');
-  if(coins?.waiting>0)return {title:`コイン${coins.waiting}枚を先生から受け取ろう`,description:'受け取ったコインで、教室のお菓子ガチャに挑戦！',label:'受け取り待ちを確認',target:'gg-student-coins'};
-  if(coins?.active&&coins.ready)return {title:`コイン${coins.exchangeable}枚分のスタンプがたまった！`,description:'コイン交換のボタンから1枚ずつ申し込もう。',label:'コイン交換へ',target:'gg-student-coins'};
+  const active=orderStudentMissions(myActive).filter(draw=>draw.status==='進行中');
   if(active.length)return {title:'まずはこのミッションに挑戦',description:active[0].missionText,label:'ミッションを確認',target:'gg-mission-'+active[0].id,deadline:missionDeadlineLabel(active[0].deadline)};
-  if(isAnimating)return {title:'ミッションを抽選中',description:'結果が出たら、内容と期限を確認しよう。'};
-  if(myActive.some(d=>d.status==='承認待ち'))return {title:'報告できたね！先生の確認を待とう',description:canPull?'確認が終わるとスタンプが増えるよ。次のミッションも引けます。':'確認が終わるとスタンプが増えるよ。授業のときに先生に伝えてね。',label:canPull?'次のミッション抽選へ':'報告したミッションを確認',target:canPull?'gg-mission-draw':'gg-student-missions'};
+  if(isAnimating)return {title:'ミッションを抽選中',description:'結果が出たら、内容を確認しよう。'};
+  if(rewardShop?.balance?.availableTickets>0)return {title:'景品交換チケットが使えるよ',description:'好きな景品1つを選んで交換しよう。',label:'景品をえらぶ',target:'gg-reward-shop'};
+  if((rewardShop?.exchanges||[]).some(entry=>!entry.deliveredAt))return {title:'交換した景品を先生から受け取ろう',description:'景品ページの交換履歴で確認できます。',label:'景品ページへ',target:'gg-reward-shop'};
+  if(myActive.some(draw=>draw.status==='承認待ち'))return {title:'報告できたね！先生の確認を待とう',description:canPull?'確認が終わるとスタンプが増えるよ。次のミッションも引けます。':'確認が終わるとスタンプが増えるよ。授業のときに先生に伝えてね。',label:canPull?'次のミッション抽選へ':'報告したミッションを確認',target:canPull?'gg-mission-draw':'gg-student-missions'};
   if(canPull)return {title:'ミッションを1つ引いてみよう',description:'内容を確認して、できることから始めよう。',label:'ミッション抽選へ',target:'gg-mission-draw'};
   return {title:limitReached?'今日の抽選は完了！':'ミッションの準備中',description:limitReached?'新しいミッションは明日また引けるよ。':'先生に声をかけて、取り組めるミッションを確認しよう。'};
 }
 function StudentParticipationGuide(props) {
-  const h=React.createElement,step=participationNextStep(props),coins=props.coinProgress;
+  const h=React.createElement,step=participationNextStep(props);
   function goTo(id) {
+    if(id==='gg-reward-shop') {props.onOpenPrizes?.(); return;}
     const target=document.getElementById(id);
     if(!target)return;
     const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -2395,17 +2303,14 @@ function StudentParticipationGuide(props) {
       h('h3',null,step.title),h('p',null,step.description),
       step.deadline&&h('span',{className:'gg-next-deadline'},step.deadline)),
       step.target&&h('button',{type:'button',className:'gg-primary gg-next-button',onClick:()=>goTo(step.target)},step.label,' ›')),
-    coins?.active&&coins.cost>0&&h('div',{className:'gg-quick-progress'},
-      h('div',{className:'gg-quick-progress-copy'},h('strong',null,coins.ready?'コインに交換できます！':`あとスタンプ${coins.remaining}個でコイン1枚`),h('span',null,`使えるスタンプ ${coins.available}個`)),
-      h('div',{className:'gg-quick-progress-track',role:'progressbar','aria-label':'コイン1枚の交換まで','aria-valuemin':0,'aria-valuemax':coins.cost,'aria-valuenow':Math.min(coins.available,coins.cost)},h('span',{style:{width:Math.min(100,coins.available/coins.cost*100)+'%'}}))),
     h('details',{className:'gg-participation-help'},h('summary',null,'はじめての人へ・参加方法'),
-      h('ol',null,h('li',null,h('strong',null,'ミッションを引く'),'：内容と期限を確認します。'),
-        h('li',null,h('strong',null,'取り組んで「達成を報告」'),'：先生の確認後にスタンプが増えます。'),
-        h('li',null,h('strong',null,coins?.active?'スタンプをコインに交換':'景品を確認'),coins?.active?'：先生からコインを受け取り、教室のお菓子ガチャを回そう。':'：景品タブで条件と申請方法を確認しよう。')),
+      h('ol',null,h('li',null,h('strong',null,'ミッションを引く'),'。内容と期限を確認します。'),
+        h('li',null,h('strong',null,'取り組んで「達成を報告」'),'。先生の確認後にスタンプが増えます。'),
+        h('li',null,h('strong',null,'スタンプで景品と交換'),'。景品タブから好きな景品を選ぼう。')),
       h('p',null,'取り組み方が分からないときは、先生と一緒に確認しよう。')));
 }
 function StudentMissionView({
-  coinPanel,coinSpent=0,coinProgress,photoPanel,
+  rewardShortcut,rewardShop,onOpenPrizes,photoPanel,
   rankPanel,
   studentName,
   missionsAvailable,
@@ -2427,8 +2332,6 @@ function StudentMissionView({
 }) {
   const stampCols = 5;
   const stampSlots = Math.max(stampCols * 2, Math.ceil(myStampsThisMonth / stampCols) * stampCols);
-  const sortedMilestones = useMemo(() => coinMilestonesPaused(studentMonth)?[]:[...milestonePrizes].sort((a, b) => a.threshold - b.threshold), [milestonePrizes,studentMonth,todayStr()]);
-  const nextMilestone = sortedMilestones.find(mp => mp.threshold > myMilestoneStampsThisMonth);
   const isAnimating = gachaPhase !== "idle" && gachaPhase !== "done";
   const limitReached = dailyPullLimit > 0 && myTodayPullCount >= dailyPullLimit;
   const satanLock=myActive.find(d=>d.decemberOutcome==='satan');
@@ -2474,7 +2377,7 @@ function StudentMissionView({
     style: styles.hintText
   }, "\u4ECA\u306F\u3042\u306A\u305F\u304C\u5F15\u3051\u308B\u30DF\u30C3\u30B7\u30E7\u30F3\u304C\u3042\u308A\u307E\u305B\u3093"), missionsAvailable > 0 && !satanLock && limitReached && /*#__PURE__*/React.createElement("div", {
     style: styles.hintText
-  }, "\u672C\u65E5\u306E\u30AC\u30C1\u30E3\u4E0A\u9650\u306B\u9054\u3057\u307E\u3057\u305F\u3002\u307E\u305F\u660E\u65E5\u6311\u6226\u3057\u3066\u304F\u3060\u3055\u3044\u3002"), React.createElement(GachaReveal,{phase:gachaPhase,result:gachaResult,onSkip:skipGachaAnimation})), React.createElement(StudentParticipationGuide,{coinProgress,myActive:visibleActive,canPull,limitReached,isAnimating}), /*#__PURE__*/React.createElement("div", {
+  }, "\u672C\u65E5\u306E\u30AC\u30C1\u30E3\u4E0A\u9650\u306B\u9054\u3057\u307E\u3057\u305F\u3002\u307E\u305F\u660E\u65E5\u6311\u6226\u3057\u3066\u304F\u3060\u3055\u3044\u3002"), React.createElement(GachaReveal,{phase:gachaPhase,result:gachaResult,onSkip:skipGachaAnimation})), React.createElement(StudentParticipationGuide,{rewardShop,onOpenPrizes,myActive:visibleActive,canPull,limitReached,isAnimating}), /*#__PURE__*/React.createElement("div", {
     id:'gg-student-missions',tabIndex:-1,
     className:"gg-section-head",
     style: styles.sectionHead
@@ -2513,7 +2416,7 @@ function StudentMissionView({
   }, "\u9054\u6210\u3092\u5831\u544A") : /*#__PURE__*/React.createElement("span", {
     className:"gg-status-label",
     style: styles.pendingTag
-  }, '先生の確認待ち')))), photoPanel,React.createElement('div',{id:'gg-student-coins',tabIndex:-1},coinPanel),rankPanel, /*#__PURE__*/React.createElement("div", {
+  }, '先生の確認待ち')))), photoPanel,rewardShortcut,rankPanel, /*#__PURE__*/React.createElement("div", {
     className:"gg-section-head",
     style: styles.sectionHead
   }, /*#__PURE__*/React.createElement("h3", {
@@ -2543,13 +2446,9 @@ function StudentMissionView({
     length: stampSlots
   }).map((_, i) => /*#__PURE__*/React.createElement("div", {
     key: i,
-    className:(i < myStampsThisMonth ? "gg-stamp-filled" : "gg-stamp-empty")+(i<coinSpent?" gg-stamp-spent":""),
+    className:i < myStampsThisMonth ? "gg-stamp-filled" : "gg-stamp-empty",
     style: i < myStampsThisMonth ? styles.stampFilled : styles.stampEmpty
-  }, React.createElement("span",{className:"gg-original-stamp"},i < myStampsThisMonth ? "★" : ""),React.createElement("span",{className:"gg-pumpkin-stamp",role:"img","aria-label":i<coinSpent?"交換に使用済み":i < myStampsThisMonth ? "未使用の獲得済みスタンプ" : "未獲得"}),React.createElement("span",{className:"gg-acorn-stamp",role:"img","aria-label":i<coinSpent?"交換に使用済み":i < myStampsThisMonth ? "未使用の獲得済みスタンプ" : "未獲得"})))), nextMilestone ? /*#__PURE__*/React.createElement("div", {
-    style: styles.nextPrizeNote
-  }, "\u3042\u3068", /*#__PURE__*/React.createElement("strong", null, nextMilestone.threshold - myMilestoneStampsThisMonth), "\u500B\u3067\u300C", nextMilestone.name, "\u300D\u304C\u3082\u3089\u3048\u307E\u3059!") : sortedMilestones.length > 0 ? /*#__PURE__*/React.createElement("div", {
-    style: styles.nextPrizeNoteDone
-  }, "\u4ECA\u6708\u306E\u30B9\u30BF\u30F3\u30D7\u666F\u54C1\u306F\u3059\u3079\u3066\u9054\u6210\u3057\u307E\u3057\u305F!") : null), myAchievements.length > 0 && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, React.createElement("span",{className:"gg-original-stamp"},i < myStampsThisMonth ? "★" : ""),React.createElement("span",{className:"gg-pumpkin-stamp",role:"img","aria-label":i < myStampsThisMonth ? "獲得済みスタンプ" : "未獲得"}),React.createElement("span",{className:"gg-acorn-stamp",role:"img","aria-label":i < myStampsThisMonth ? "獲得済みスタンプ" : "未獲得"}))))), myAchievements.length > 0 && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
     className:"gg-section-head",
     style: styles.sectionHead
   }, /*#__PURE__*/React.createElement("h3", {
@@ -2594,8 +2493,324 @@ function AchievementPopup({
     onClick: onClose
   }, "\u3068\u3058\u308B")));
 }
-function StudentPrizeView({
-  coinPanel,
+function rewardPhotoSource(image) {
+  return typeof image === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(image) ? image : '';
+}
+
+function RewardPhoto({image, name, className = ''}) {
+  const h = React.createElement;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [image]);
+  const source = rewardPhotoSource(image);
+  return h('div', {className:'gg-reward-photo ' + className}, source && !failed
+    ? h('img', {src:source, alt:name, loading:'lazy', onError:() => setFailed(true)})
+    : h('span', {className:'gg-reward-photo-placeholder'}, h('span', {'aria-hidden':true}, '▧'), '写真を準備中'));
+}
+
+function RewardWallet({shop, compact = false, onOpen}) {
+  const h = React.createElement;
+  const balance = shop?.balance;
+  return h('section', {className:'gg-reward-wallet' + (compact ? ' gg-reward-wallet-compact' : ''), 'aria-label':'交換に使えるスタンプとチケット'},
+    h('div', {className:'gg-reward-balance'},
+      h('span', {className:'gg-reward-stamp', 'aria-hidden':true}, '★'),
+      h('div', null, h('span', null, '使えるスタンプ'),
+        h('p', null, h('strong', null, balance ? balance.availableStamps : '—'), ' スタンプ'))),
+    h('div', {className:'gg-reward-ticket-balance'},
+      h('span', {className:'gg-reward-ticket-symbol', 'aria-hidden':true}, '✦'),
+      h('div', null, h('span', null, '景品交換チケット'),
+        h('p', null, h('strong', null, balance ? balance.availableTickets : '—'), ' 枚'),
+        !compact && h('small', null, '1枚で好きな景品1つと交換'))),
+    onOpen && h('button', {type:'button', className:'gg-reward-primary', onClick:onOpen}, '景品をえらぶ ›'));
+}
+
+function RewardExchangeDialog({selection, shop, onAction, onClose, onSuccess}) {
+  const h = React.createElement;
+  const dialog = useRef(null);
+  const submitting = useRef(false);
+  const titleId = React.useId();
+  const [payment, setPayment] = useState(selection.payment);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const prize = selection.prize;
+  const latestPrize = (shop.prizes || []).find(item => item.id === prize.id);
+  const balance = shop.balance;
+  const ticket = (shop.tickets || []).find(item => !item.usedAt && !item.exchangeId);
+  const changed = !latestPrize || latestPrize.active === false || latestPrize.revision !== prize.revision;
+  const canUseStamps = !!balance && balance.availableStamps >= prize.stampCost;
+  const canConfirm = !!balance && !changed && (payment === 'ticket' ? !!ticket : canUseStamps);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  async function exchange(event) {
+    event.preventDefault();
+    if (submitting.current || !canConfirm) return;
+    submitting.current = true;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await onAction('exchange_prize', {
+        prizeId:prize.id, payment, expectedRevision:prize.revision, requestId:selection.requestId,
+        expectedAvailableStamps:balance.availableStamps,
+        ...(payment === 'ticket' ? {ticketId:ticket.id} : {})
+      });
+      if (result) onSuccess(prize.name);
+      else setMessage('交換結果を確認できませんでした。画面下の同期状況を確認してください。');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+  return h('dialog', {ref:dialog, className:'gg-reward-dialog', 'aria-labelledby':titleId, onCancel:event => {event.preventDefault(); if (!busy) onClose();}},
+    h('form', {onSubmit:exchange},
+      h('div', {className:'gg-reward-panel-heading'}, h('h3', {id:titleId}, '交換内容を確認'),
+        h('button', {type:'button', className:'gg-reward-close', disabled:busy, onClick:onClose, 'aria-label':'交換をキャンセル'}, '×')),
+      h(RewardPhoto, {image:prize.image, name:prize.name}),
+      h('h4', {className:'gg-reward-dialog-name'}, prize.name),
+      h('fieldset', {className:'gg-reward-payment', disabled:busy}, h('legend', null, '交換方法'),
+        h('label', null, h('input', {type:'radio', name:titleId + '-payment', value:'stamps', checked:payment === 'stamps', disabled:!canUseStamps, onChange:() => setPayment('stamps')}),
+          h('span', null, 'スタンプで交換', h('small', null, prize.stampCost + 'スタンプ使用'))),
+        h('label', null, h('input', {type:'radio', name:titleId + '-payment', value:'ticket', checked:payment === 'ticket', disabled:!ticket, onChange:() => setPayment('ticket')}),
+          h('span', null, 'チケットで交換', h('small', null, '景品交換チケット1枚使用')))),
+      h('p', {className:'gg-reward-after'}, payment === 'ticket'
+        ? '交換後のチケット　' + Math.max(0, (balance?.availableTickets || 0) - 1) + '枚'
+        : '交換後のスタンプ　' + Math.max(0, (balance?.availableStamps || 0) - prize.stampCost) + 'スタンプ'),
+      changed && h('p', {role:'alert', className:'gg-reward-error'}, '景品の設定が更新されました。一覧から選び直してください。'),
+      message && h('p', {role:'alert', className:'gg-reward-error'}, message),
+      h('p', {className:'gg-reward-help'}, '交換した景品は先生から受け取ってください。'),
+      h('div', {className:'gg-reward-dialog-actions'},
+        h('button', {type:'button', className:'gg-reward-secondary', disabled:busy, onClick:onClose}, '戻る'),
+        h('button', {type:'submit', className:'gg-reward-primary', disabled:busy || !canConfirm}, busy ? '交換中…' : '交換を確定する'))));
+}
+
+function RewardHistory({shop}) {
+  const h = React.createElement;
+  const exchanges = [...(shop.exchanges || [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return h('div', {className:'gg-reward-history'},
+    exchanges.length === 0 && h('p', {className:'gg-reward-empty'}, 'まだ景品の交換はありません。'),
+    exchanges.map(entry => h('article', {className:'gg-reward-history-row', key:entry.id},
+      h(RewardPhoto, {image:entry.prizeImage || (shop.prizes || []).find(prize => prize.id === entry.prizeId)?.image, name:entry.prizeName}),
+      h('div', {className:'gg-reward-history-copy'}, h('h3', null, entry.prizeName),
+        h('p', null, entry.payment === 'ticket' ? 'チケット1枚で交換' : entry.stampCost + 'スタンプで交換'),
+        h('time', {dateTime:entry.createdAt}, new Date(entry.createdAt).toLocaleDateString('ja-JP', {timeZone:'Asia/Tokyo'}))),
+      h('span', {className:'gg-reward-status' + (entry.deliveredAt ? ' gg-reward-received' : '')}, entry.deliveredAt ? '受け取り済み' : '先生から受け取り待ち'))),
+    (shop.tickets || []).length > 0 && h('details', {className:'gg-reward-legacy'}, h('summary', null, 'チケットの獲得履歴'),
+      h('ul', null, [...shop.tickets].reverse().map(ticket => h('li', {key:ticket.id},
+        new Date(ticket.createdAt).toLocaleDateString('ja-JP', {timeZone:'Asia/Tokyo'}), '　景品交換チケット1枚　', ticket.usedAt ? '使用済み' : '使えます')))));
+}
+
+function StudentPrizeView(props) {
+  const h = React.createElement;
+  const [tab, setTab] = useState('catalog');
+  const [selection, setSelection] = useState(null);
+  const [message, setMessage] = useState('');
+  const shop = props.rewardShop || {prizes:[], tickets:[], exchanges:[]};
+  const balance = shop.balance;
+  const prizes = (shop.prizes || []).filter(prize => prize.active !== false);
+  useEffect(() => {
+    if (selection && (shop.exchanges || []).some(entry => entry.requestId === selection.requestId)) completed(selection.prize.name);
+  }, [shop.exchanges, selection]);
+  function completed(name) {
+    setSelection(null);
+    setMessage('「' + name + '」と交換しました。先生から景品を受け取ってください。');
+    setTab('history');
+  }
+  return h('div', {id:'gg-reward-shop',className:'gg-reward-shop gg-prize-page'},
+    h('h2', null, '景品をえらぶ'),
+    h(RewardWallet, {shop}),
+    message && h('p', {role:'status', className:'gg-reward-success'}, message),
+    h('div', {className:'gg-reward-tabs', 'aria-label':'景品の表示切り替え'},
+      h('button', {type:'button', 'aria-pressed':tab === 'catalog', onClick:() => setTab('catalog')}, '景品一覧'),
+      h('button', {type:'button', 'aria-pressed':tab === 'history', onClick:() => setTab('history')}, '交換履歴')),
+    tab === 'catalog' ? h('div', {className:'gg-reward-grid'},
+      prizes.length === 0 && h('p', {className:'gg-reward-empty'}, '景品の準備中です。先生からのお知らせを待ってね。'),
+      prizes.map(prize => {
+        const affordable = !!balance && balance.availableStamps >= prize.stampCost;
+        const hasTicket = !!balance && balance.availableTickets > 0;
+        const shortfall = Math.max(0, prize.stampCost - (balance?.availableStamps || 0));
+        return h('article', {className:'gg-reward-card', key:prize.id},
+          h(RewardPhoto, {image:prize.image, name:prize.name}),
+          h('div', {className:'gg-reward-card-body'}, h('h3', null, prize.name),
+            h('p', {className:'gg-reward-cost'}, h('span', {'aria-hidden':true}, '★'), h('strong', null, prize.stampCost), ' スタンプ'),
+            h('button', {type:'button', className:'gg-reward-primary', disabled:!affordable && !hasTicket,
+              onClick:() => {setMessage(''); setSelection({prize:{...prize}, payment:affordable ? 'stamps' : 'ticket', requestId:crypto.randomUUID()});}},
+              affordable ? '交換する' : hasTicket ? 'チケットで交換' : 'あと' + shortfall + 'スタンプ')));
+      })) : h(RewardHistory, {shop}),
+    selection && h(RewardExchangeDialog, {selection, shop, onAction:props.onRewardAction, onClose:() => setSelection(null), onSuccess:completed}),
+    h('details', {className:'gg-reward-legacy'}, h('summary', null, 'ランキング景品・以前の申請・リクエスト'), h(LegacyPrizeView, props)));
+}
+
+async function readRewardPhoto(file) {
+  if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw Error('JPEG・PNG・WebPの画像を選んでください。');
+  if (file.size > 10 * 1024 * 1024) throw Error('10MB以下の画像を選んでください。');
+  const source = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(Error('画像を読み込めませんでした。もう一度選んでください。'));
+    reader.readAsDataURL(file);
+  });
+  const image = await new Promise((resolve, reject) => {
+    const element = new Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(Error('画像を開けませんでした。別の画像を選んでください。'));
+    element.src = source;
+  });
+  if (!image.naturalWidth || !image.naturalHeight) throw Error('画像の大きさを確認してください。');
+  const scale = Math.min(1, 480 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext('2d');
+  if (!context) throw Error('画像を処理できませんでした。別のブラウザでお試しください。');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  for (const quality of [0.84, 0.72, 0.6, 0.45]) {
+    const output = canvas.toDataURL('image/jpeg', quality);
+    if (output.length <= 180000) return output;
+  }
+  throw Error('画像を小さくして、もう一度選んでください。');
+}
+
+function RewardPrizeEditor({prize, shop, syncPending = false, onAction, onSaved, onClose}) {
+  const h = React.createElement;
+  const [name, setName] = useState(prize?.name || '');
+  const [image, setImage] = useState(prize?.image || '');
+  const [cost, setCost] = useState(prize ? String(prize.stampCost) : '');
+  const [active, setActive] = useState(prize?.active !== false);
+  const [reading, setReading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const submitting = useRef(false);
+  const imageRequest = useRef(0);
+  const saveRequestId = useRef(crypto.randomUUID());
+  const submittedValues = useRef(null);
+  const inputId = React.useId();
+  const editingLocked = syncPending || busy || reading;
+  function changeField(setter, value) {
+    if (!editingLocked && !submitting.current) setter(value);
+  }
+  function closeEditor() {
+    if (!syncPending && !busy && !submitting.current) onClose();
+  }
+  useEffect(() => () => {imageRequest.current++;}, []);
+  useEffect(() => {
+    const attempted = submittedValues.current;
+    if (!attempted || name.trim() !== attempted.name || image !== attempted.image || Number(cost) !== attempted.stampCost || active !== attempted.active) return;
+    const saved = (shop?.prizes || []).find(item => prize
+      ? item.id === prize.id && item.revision > prize.revision && item.name === attempted.name && item.image === attempted.image && item.stampCost === attempted.stampCost && item.active === attempted.active
+      : item.createdRequestId === saveRequestId.current);
+    if (saved) onSaved(prize ? '景品を更新しました。' : '景品を追加しました。');
+  }, [shop?.prizes]);
+  async function chooseImage(event) {
+    if (editingLocked || submitting.current) return;
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const request = ++imageRequest.current;
+    setReading(true);
+    setMessage('');
+    try {
+      const result = await readRewardPhoto(file);
+      if (request === imageRequest.current) setImage(result);
+    } catch (error) {
+      if (request === imageRequest.current) setMessage(error.message);
+    } finally {
+      if (request === imageRequest.current) setReading(false);
+    }
+  }
+  async function save(event) {
+    event.preventDefault();
+    if (submitting.current || editingLocked) return;
+    const stampCost = Number(cost);
+    if (!name.trim() || name.trim().length > 200 || !Number.isSafeInteger(stampCost) || stampCost < 1 || stampCost > 1000000) {
+      setMessage('景品名を200文字以内、スタンプ数を1〜1000000の整数で入力してください。');
+      return;
+    }
+    submitting.current = true;
+    setBusy(true);
+    setMessage('');
+    try {
+      const values = {name:name.trim(), image, stampCost, requestId:saveRequestId.current};
+      submittedValues.current = {...values, active};
+      const result = prize
+        ? await onAction('edit_prize', {...values, id:prize.id, active, expectedRevision:prize.revision})
+        : await onAction('create_prize', values);
+      if (result) onSaved(prize ? '景品を更新しました。' : '景品を追加しました。');
+      else setMessage('保存できませんでした。画面下の同期状況を確認してください。');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+  return h('form', {className:'gg-reward-editor', onSubmit:save, 'aria-label':prize ? '景品を編集' : '景品を追加'},
+    h('div', {className:'gg-reward-panel-heading'}, h('h3', null, prize ? '景品を編集' : '景品を追加'),
+      h('button', {type:'button', className:'gg-reward-close', disabled:syncPending || busy, onClick:closeEditor, 'aria-label':'景品の編集を閉じる'}, '×')),
+    syncPending && !busy && h('p', {role:'status', className:'gg-reward-help'}, '保存結果を確認中です。画面下の「再試行」で完了を確認してください。'),
+    h('fieldset', {disabled:editingLocked},
+      h('label', {htmlFor:inputId + '-image'}, '景品画像'),
+      h(RewardPhoto, {image, name:name || '景品画像'}),
+      h('input', {id:inputId + '-image', className:'gg-reward-file', type:'file', accept:'image/jpeg,image/png,image/webp', onChange:chooseImage}),
+      h('p', {className:'gg-reward-help'}, reading ? '画像を準備しています…' : 'JPEG・PNG・WebP、10MBまで'),
+      h('label', {htmlFor:inputId + '-name'}, '景品名'),
+      h('input', {id:inputId + '-name', value:name, onChange:event => changeField(setName, event.target.value), maxLength:200, required:true, placeholder:'景品名を入力', autoFocus:true}),
+      h('label', {htmlFor:inputId + '-cost'}, '必要スタンプ数'),
+      h('div', {className:'gg-reward-cost-input'}, h('input', {id:inputId + '-cost', type:'number', inputMode:'numeric', min:1, max:1000000, step:1, required:true, value:cost, onChange:event => changeField(setCost, event.target.value)}), h('span', null, 'スタンプ')),
+      prize && h('label', {className:'gg-reward-checkbox'}, h('input', {type:'checkbox', checked:active, onChange:event => changeField(setActive, event.target.checked)}), '景品一覧に表示する'),
+      message && h('p', {role:'alert', className:'gg-reward-error'}, message),
+      h('button', {type:'submit', className:'gg-reward-primary'}, busy ? '保存中…' : prize ? '変更を保存する' : '景品を追加する')));
+}
+
+function RewardAdminPanel({shop, syncPending = false, onAction}) {
+  const h = React.createElement;
+  const [editing, setEditing] = useState(null);
+  const [message, setMessage] = useState('');
+  const prizes = shop?.prizes || [];
+  return h('section', {className:'gg-reward-admin'},
+    h('div', {className:'gg-reward-panel-heading'}, h('h2', null, '景品管理'),
+      h('button', {type:'button', className:'gg-reward-primary', onClick:() => {setEditing({prize:null, key:crypto.randomUUID()}); setMessage('');}}, '＋ 景品を追加')),
+    message && h('p', {role:'status', className:'gg-reward-success'}, message),
+    h('div', {className:'gg-reward-admin-layout' + (editing ? ' gg-reward-editing' : '')},
+      h('div', {className:'gg-reward-admin-list'},
+        prizes.length === 0 ? h('p', {className:'gg-reward-empty'}, '「景品を追加」から、写真・景品名・必要スタンプ数を登録してください。')
+          : h('table', null, h('thead', null, h('tr', null, h('th', {scope:'col'}, '景品'), h('th', {scope:'col'}, '必要スタンプ数'), h('th', {scope:'col'}, h('span', {className:'gg-reward-visually-hidden'}, '操作')))),
+            h('tbody', null, prizes.map(prize => h('tr', {key:prize.id},
+              h('td', null, h('div', {className:'gg-reward-admin-name'}, h(RewardPhoto, {image:prize.image, name:prize.name}), h('div', null, h('strong', null, prize.name), prize.active === false && h('small', null, '非表示')))),
+              h('td', null, h('strong', null, prize.stampCost), h('span', {className:'gg-reward-unit'}, ' スタンプ')),
+              h('td', null, h('button', {type:'button', className:'gg-reward-secondary', 'aria-label':prize.name + 'を編集', onClick:() => {setEditing({prize:{...prize}, key:crypto.randomUUID()}); setMessage('');}}, '編集'))))))),
+      editing && h(RewardPrizeEditor, {key:editing.key, prize:editing.prize, shop, syncPending, onAction, onClose:() => setEditing(null), onSaved:text => {setEditing(null); setMessage(text);}})));
+}
+
+function RewardDeliveries({shop, students, onAction}) {
+  const h = React.createElement;
+  const [showDelivered, setShowDelivered] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const pending = (shop?.exchanges || []).filter(entry => !entry.deliveredAt);
+  const entries = (showDelivered ? shop?.exchanges || [] : pending).slice().sort((a, b) => Number(!!a.deliveredAt) - Number(!!b.deliveredAt) || a.createdAt.localeCompare(b.createdAt));
+  async function deliver(entry) {
+    if (busy) return;
+    const name = students.find(student => student.id === entry.studentId)?.name || '登録のない生徒';
+    if (!window.confirm(name + 'さんに「' + entry.prizeName + '」を渡しましたか？')) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      if (await onAction('deliver_prize_exchange', {id:entry.id})) setMessage('受け渡しを記録しました。');
+    } finally {setBusy(false);}
+  }
+  return h('section', {className:'gg-reward-deliveries'},
+    h('div', {className:'gg-reward-panel-heading'}, h('h2', null, '交換した景品の受け渡し'), h('span', null, '受け渡し待ち ' + pending.length + '件')),
+    h('label', {className:'gg-reward-checkbox'}, h('input', {type:'checkbox', checked:showDelivered, onChange:event => setShowDelivered(event.target.checked)}), '受け渡し済みも表示'),
+    message && h('p', {role:'status', className:'gg-reward-success'}, message),
+    entries.length === 0 && h('p', {className:'gg-reward-empty'}, showDelivered ? '景品の交換はまだありません。' : '受け渡し待ちの景品はありません。'),
+    h('div', {className:'gg-reward-history'}, entries.map(entry => h('article', {key:entry.id, className:'gg-reward-history-row'},
+      h(RewardPhoto, {image:entry.prizeImage || (shop.prizes || []).find(prize => prize.id === entry.prizeId)?.image, name:entry.prizeName}),
+      h('div', {className:'gg-reward-history-copy'}, h('h3', null, students.find(student => student.id === entry.studentId)?.name || '登録のない生徒'),
+        h('p', null, entry.prizeName), h('small', null, entry.payment === 'ticket' ? 'チケット1枚で交換' : entry.stampCost + 'スタンプで交換')),
+      h('button', {type:'button', className:entry.deliveredAt ? 'gg-reward-secondary' : 'gg-reward-primary', disabled:busy || !!entry.deliveredAt, onClick:() => deliver(entry)}, entry.deliveredAt ? '受け渡し済み' : '景品を渡した')))));
+}
+
+function LegacyPrizeView({
   studentMonth,
   setStudentMonth,
   myStampsThisMonth,
@@ -2614,9 +2829,8 @@ function StudentPrizeView({
   mySuggestions,
   isMobile
 }) {
-  const sortedMilestones = useMemo(() => coinMilestonesPaused(studentMonth)?[]:[...milestonePrizes].sort((a, b) => a.threshold - b.threshold), [milestonePrizes,studentMonth,todayStr()]);
-  return React.createElement("div", {className:"gg-prize-page"}, coinPanel,React.createElement("h2",{className:"gg-prize-title"},"スタンプを集めて景品を申請"),
-    React.createElement('p',{style:{fontSize:13,lineHeight:1.7}},'ランキング景品は前月分を今月の画面から申請できます（例：9月分は10月に表示）。スタンプ景品は翌月10日まで申請でき、11日から未申請の景品は表示されません。申請済みの景品は残ります。'),
+  return React.createElement("div", {className:"gg-legacy-prizes"},
+    React.createElement('p',{style:{fontSize:13,lineHeight:1.7}},'ランキング景品は、受賞した月の翌月の欄から申請できます。以前の申請もここで確認できます。'),
     React.createElement('button',{style:{...styles.navBtn,width:'auto',height:'auto',padding:'8px 14px',borderRadius:8,whiteSpace:'nowrap',writingMode:'horizontal-tb',lineHeight:1.5},onClick:()=>setStudentMonth(currentMonthKey())},'今月の申請欄を表示'), /*#__PURE__*/React.createElement("div", {
     className:"gg-section-head",
     style: styles.sectionHead
@@ -2652,28 +2866,6 @@ function StudentPrizeView({
     }, formatMonth(e.month), "分 · ", e.label), /*#__PURE__*/React.createElement("span", {
       style: delivered ? styles.approvedTag : styles.pendingTag
     }, delivered ? "受け取り済み" : claimed ? "申請済み・先生からの受け渡し待ち" : "申請できます"), !delivered&&!claimed&&React.createElement('button',{className:'gg-primary',style:styles.gachaBtnSmall,onClick:()=>claimPrize(e)},'受け取りを申請'));
-  })), /*#__PURE__*/React.createElement("div", {
-    className:"gg-section-head",
-    style: styles.sectionHead
-  }, /*#__PURE__*/React.createElement("h3", {
-    style: styles.sectionTitle
-  }, "\u30B9\u30BF\u30F3\u30D7\u666F\u54C1\u4E00\u89A7")), /*#__PURE__*/React.createElement("div", {
-    style: styles.missionList
-  }, sortedMilestones.length === 0 && /*#__PURE__*/React.createElement("div", {
-    className:"gg-empty-message",
-    style: styles.emptyBox
-  }, coinMilestonesPaused(studentMonth)?"対象期間は上のお菓子ガチャコイン欄から交換できます（11月25日まで）。":"スタンプ景品は登録されていません"), sortedMilestones.map(mp => {
-    const achieved = myMilestoneStampsThisMonth >= mp.threshold;
-    return /*#__PURE__*/React.createElement("div", {
-      key: mp.id,
-      className:"gg-prize-card",
-      style: styles.missionCard
-    }, /*#__PURE__*/React.createElement("div", {
-      className:"gg-readable-copy",
-    style: styles.missionText
-    }, mp.threshold, "\u500B: ", mp.name), /*#__PURE__*/React.createElement("span", {
-      style: achieved ? styles.approvedTag : styles.pendingTag
-    }, achieved ? "達成済み" : `あと${mp.threshold - myMilestoneStampsThisMonth}個`));
   })), /*#__PURE__*/React.createElement("div", {
     className:"gg-section-head",
     style: styles.sectionHead
@@ -2909,12 +3101,6 @@ function AdminView(props) {
     schoolOptions,
     updateRankPrize,
     milestonePrizes,
-    newMilestoneThreshold,
-    setNewMilestoneThreshold,
-    newMilestoneName,
-    setNewMilestoneName,
-    addMilestonePrize,
-    removeMilestonePrize,
     distMonth,
     setDistMonth,
     distByStudent,
@@ -2951,7 +3137,6 @@ function AdminView(props) {
     rejectSuggestion,
     isMobile
   } = props;
-  const sortedMilestones = useMemo(() => [...milestonePrizes].sort((a, b) => a.threshold - b.threshold), [milestonePrizes]);
   const hiddenRecipientCount = adminTab === "issue" && studentSearchQuery?.trim()
     ? selectedStudentIds.length - filteredSortedStudents.filter(student => selectedStudentIds.includes(student.id)).length
     : 0;
@@ -3018,7 +3203,7 @@ function AdminView(props) {
   }, "\u627F\u8A8D"), /*#__PURE__*/React.createElement("button", {
     style: styles.rejectBtn,
     onClick: () => rejectDraw(d.id)
-  }, "\u5DEE\u3057\u623B\u3059")))))), adminTab === "distribution" && /*#__PURE__*/React.createElement("div", null, props.coinDistributionPanel, /*#__PURE__*/React.createElement("div", {
+  }, "\u5DEE\u3057\u623B\u3059")))))), adminTab === "distribution" && /*#__PURE__*/React.createElement("div", null, props.rewardDistributionPanel, React.createElement('h3',null,'ランキング景品・以前の申請'), /*#__PURE__*/React.createElement("div", {
     style: {
       ...styles.monthNav,
       marginBottom: 14
@@ -3169,7 +3354,7 @@ function AdminView(props) {
   }, React.createElement('span',null,hm.name,' — ',describeCondition(hm),'（シール ',hm.stampReward||1,'枚）'))), hiddenMissions.length === 0 && /*#__PURE__*/React.createElement("div", {
     className:"gg-empty-message",
     style: styles.emptyBox
-  }, "\u96A0\u3057\u30DF\u30C3\u30B7\u30E7\u30F3\u3092\u8FFD\u52A0\u3057\u3066\u304F\u3060\u3055\u3044"))), adminTab === "prizes" && /*#__PURE__*/React.createElement("div", null, props.coinAdminPanel, /*#__PURE__*/React.createElement("h4", {
+  }, "\u96A0\u3057\u30DF\u30C3\u30B7\u30E7\u30F3\u3092\u8FFD\u52A0\u3057\u3066\u304F\u3060\u3055\u3044"))), adminTab === "prizes" && /*#__PURE__*/React.createElement("div", null, props.rewardAdminPanel, /*#__PURE__*/React.createElement("h4", {
     style: styles.subHeading
   }, "\u666F\u54C1\u30EA\u30AF\u30A8\u30B9\u30C8(\u751F\u5F92\u304B\u3089\u306E\u63D0\u6848)"), pendingSuggestions.length === 0 ? /*#__PURE__*/React.createElement("div", {
     className:"gg-empty-message",
@@ -3255,45 +3440,7 @@ function AdminView(props) {
     placeholder: "\u666F\u54C1\u540D",
     value: rankPrizes[rank] || "",
     onChange: e => updateRankPrize(rank, e.target.value)
-  })))), /*#__PURE__*/React.createElement("h4", {
-    style: {
-      ...styles.subHeading,
-      marginTop: 24
-    }
-  }, "\u30B9\u30BF\u30F3\u30D7\u666F\u54C1(\u6708\u9593\u30B9\u30BF\u30F3\u30D7\u6570)"), /*#__PURE__*/React.createElement("div", {
-    style: styles.newMissionForm
-  }, /*#__PURE__*/React.createElement("input", {
-    style: {
-      ...styles.input,
-      flex: "0 0 110px"
-    },
-    placeholder: "\u5FC5\u8981\u30B9\u30BF\u30F3\u30D7\u6570",
-    type: "number",
-    min: "1",
-    value: newMilestoneThreshold,
-    onChange: e => setNewMilestoneThreshold(e.target.value)
-  }), /*#__PURE__*/React.createElement("input", {
-    style: styles.input,
-    placeholder: "\u666F\u54C1\u540D",
-    value: newMilestoneName,
-    onChange: e => setNewMilestoneName(e.target.value)
-  }), /*#__PURE__*/React.createElement("button", {
-    className:"gg-primary",
-    style: styles.gachaBtnSmall,
-    onClick: addMilestonePrize
-  }, "\u8FFD\u52A0")), /*#__PURE__*/React.createElement("div", {
-    style: styles.missionAdminList
-  }, sortedMilestones.map(mp => /*#__PURE__*/React.createElement("div", {
-    key: mp.id,
-    style: styles.missionAdminRow
-  }, /*#__PURE__*/React.createElement("span", null, mp.threshold, "\u500B: ", mp.name), /*#__PURE__*/React.createElement("button", {
-    style: styles.deleteBtn,
-    onClick: () => removeMilestonePrize(mp.id),
-    "aria-label": "\u524A\u9664"
-  }, "\xD7"))), sortedMilestones.length === 0 && /*#__PURE__*/React.createElement("div", {
-    className:"gg-empty-message",
-    style: styles.emptyBox
-  }, "\u30B9\u30BF\u30F3\u30D7\u666F\u54C1\u3092\u8FFD\u52A0\u3057\u3066\u304F\u3060\u3055\u3044"))), adminTab === "students" && /*#__PURE__*/React.createElement("div", null, props.studentCSVPanel, /*#__PURE__*/React.createElement("h4", {
+  }))))), adminTab === "students" && /*#__PURE__*/React.createElement("div", null, props.studentCSVPanel, /*#__PURE__*/React.createElement("h4", {
     style: styles.subHeading
   }, "\u751F\u5F92\u3092\u8FFD\u52A0"), /*#__PURE__*/React.createElement("div", {
     style: styles.newMissionForm
@@ -3750,6 +3897,150 @@ function MissionAudiencePicker({students=[],audience={targetGroup:null,targetStu
       h('small',{role:'status'},ids.length?ids.length+'人選択中':'対象の生徒を1人以上選んでください。')));
 }
 const css = `
+  .gg-reward-shop,.gg-reward-admin,.gg-reward-deliveries { color:#20372f; font-family:'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif; }
+  .gg-reward-shop h2,.gg-reward-admin h2,.gg-reward-deliveries h2 { margin:0 0 18px; font-size:26px; line-height:1.4; color:#193d32; }
+  .gg-reward-shop h3,.gg-reward-admin h3,.gg-reward-deliveries h3 { color:#20372f; }
+  .gg-reward-wallet { display:grid; grid-template-columns:1.2fr 1fr; gap:14px; margin:0 0 22px; }
+  .gg-reward-balance,.gg-reward-ticket-balance { display:flex; align-items:center; gap:14px; min-width:0; padding:18px; border-radius:16px; background:#e6efdc; border:1px solid #d3dfc7; }
+  .gg-reward-wallet p { margin:5px 0 0; color:#173f32; font-size:13px; }
+  .gg-reward-wallet strong { font-size:39px; line-height:1.2; font-variant-numeric:tabular-nums; }
+  .gg-reward-balance>div>span,.gg-reward-ticket-balance>div>span { display:block; font-size:13px; font-weight:700; }
+  .gg-reward-stamp { flex-shrink:0; display:grid; place-items:center; width:40px; height:45px; border:3px dashed #a78d4f; background:#fff7dd; color:#a78d4f; font-size:27px; transform:rotate(-9deg); }
+  .gg-reward-ticket-balance { background:#fff6de; border-color:#e7d4a3; gap:10px; }
+  .gg-reward-ticket-balance strong { font-size:30px; }
+  .gg-reward-ticket-balance small { display:block; margin-top:5px; font-size:11px; color:#735d33; }
+  .gg-reward-ticket-symbol { flex-shrink:0; display:grid; place-items:center; width:43px; height:29px; background:#fff9e9; border:2px dashed #b49954; color:#947434; border-radius:6px; font-size:23px; transform:rotate(-8deg); }
+  .gg-reward-wallet-compact { margin:20px 0; grid-template-columns:1.2fr 1fr auto; align-items:center; background:#fffdf8; border:1px solid #d7ddce; border-radius:16px; padding:12px; gap:10px; }
+  .gg-reward-wallet-compact .gg-reward-balance,.gg-reward-wallet-compact .gg-reward-ticket-balance { padding:8px; border:0; background:transparent; }
+  .gg-reward-wallet-compact strong { font-size:28px; }
+  .gg-reward-wallet-compact .gg-reward-stamp { width:27px; height:32px; font-size:19px; }
+  .gg-reward-wallet-compact .gg-reward-ticket-symbol { display:none; }
+  .gg-reward-tabs { display:flex; background:#ebe9e3; border:1px solid #ddd8cd; border-radius:12px; padding:4px; gap:4px; margin:0 0 20px; }
+  .gg-reward-tabs button { flex:1; min-height:44px; border:0; border-radius:9px; background:transparent; color:#454c43; font:inherit; font-size:15px; line-height:1.4; font-weight:700; cursor:pointer; }
+  .gg-reward-tabs button[aria-pressed=true] { background:#22564c; color:#fffdf5; }
+  .gg-reward-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .gg-reward-card { display:flex; flex-direction:column; min-width:0; border:1px solid #d7d0c4; border-radius:16px; background:#fff; overflow:hidden; box-shadow:0 3px 9px #344a3410; }
+  .gg-reward-photo { display:grid; place-items:center; aspect-ratio:1.25; background:#f1efeb; overflow:hidden; }
+  .gg-reward-photo img { display:block; width:100%; height:100%; object-fit:contain; }
+  .gg-reward-photo-placeholder { display:grid; justify-items:center; gap:8px; font-size:12px; color:#777c6e; padding:12px; text-align:center; }
+  .gg-reward-photo-placeholder>span { font-size:36px; color:#9aa78d; }
+  .gg-reward-card-body { display:flex; flex:1; flex-direction:column; padding:14px; }
+  .gg-reward-card-body h3 { margin:0 0 10px; font-size:17px; line-height:1.5; overflow-wrap:anywhere; }
+  .gg-reward-cost { margin:auto 0 13px; font-size:12px; color:#294437; }
+  .gg-reward-cost>span { color:#a68a44; margin-right:8px; }
+  .gg-reward-cost strong { font-size:25px; font-variant-numeric:tabular-nums; }
+  .gg-reward-primary,.gg-reward-secondary { min-height:44px; padding:10px 16px; border-radius:10px; font:inherit; font-size:14px; line-height:1.5; font-weight:700; cursor:pointer; }
+  .gg-reward-primary { border:1px solid #22564c; background:#22564c; color:#fffdf4; }
+  .gg-reward-secondary { border:1px solid #8d9f91; background:#fff; color:#26523f; }
+  .gg-reward-primary:hover:not(:disabled) { background:#173e35; }
+  .gg-reward-primary:disabled { background:#dfe5dc; border-color:#dfe5dc; color:#56634e; cursor:default; }
+  .gg-reward-secondary:disabled { color:#7a8276; background:#f0f2ed; cursor:default; }
+  .gg-reward-card .gg-reward-primary { width:100%; }
+  .gg-reward-empty { grid-column:1/-1; padding:25px 20px; border:1px dashed #c7cebe; border-radius:12px; background:#fffdf7; color:#5e6a58; line-height:1.8; }
+  .gg-reward-legacy { margin-top:24px; border-top:1px solid #d8d8cc; padding-top:16px; }
+  .gg-reward-legacy>summary { cursor:pointer; padding:6px 0; font-size:14px; font-weight:700; line-height:1.6; }
+  .gg-legacy-prizes { padding-top:12px; }
+  .gg-reward-history { display:grid; gap:12px; }
+  .gg-reward-history-row { display:flex; align-items:center; gap:14px; padding:14px; background:#fff; border:1px solid #d7d0c4; border-radius:12px; min-width:0; }
+  .gg-reward-history-row .gg-reward-photo { width:76px; height:76px; aspect-ratio:1; border-radius:8px; flex-shrink:0; }
+  .gg-reward-history-copy { flex:1; min-width:0; }
+  .gg-reward-history-copy h3 { margin:0 0 5px; font-size:15px; overflow-wrap:anywhere; }
+  .gg-reward-history-copy p { margin:4px 0; font-size:13px; overflow-wrap:anywhere; }
+  .gg-reward-history-copy time,.gg-reward-history-copy small { font-size:11px; color:#6a7467; }
+  .gg-reward-status { font-size:11px; line-height:1.5; color:#775c20; background:#fff0c7; padding:7px 9px; border-radius:7px; }
+  .gg-reward-received { color:#52664e; background:#eaf0e3; }
+  .gg-reward-success,.gg-reward-error { padding:13px 15px; border-radius:10px; line-height:1.7; font-size:14px; }
+  .gg-reward-success { background:#e8f2e1; color:#2e5a36; border:1px solid #b3ceab; }
+  .gg-reward-error { background:#fff0ec; color:#963e31; border:1px solid #e9beb4; }
+  .gg-reward-panel-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:18px; }
+  .gg-reward-panel-heading h2,.gg-reward-panel-heading h3 { margin:0; }
+  .gg-reward-panel-heading h3 { font-size:20px; }
+  .gg-reward-close { border:0; background:transparent; color:#526154; width:40px; height:40px; font-size:28px; cursor:pointer; }
+  .gg-reward-dialog { box-sizing:border-box; width:min(450px,calc(100vw - 28px)); max-height:calc(100dvh - 32px); overflow:auto; padding:22px; background:#fffcf6; color:#253f32; border:1px solid #aaad99; border-radius:18px; box-shadow:0 20px 70px #0d281c44; }
+  .gg-reward-dialog::backdrop { background:#14291f99; }
+  .gg-reward-dialog>.gg-reward-photo,.gg-reward-dialog form>.gg-reward-photo { height:160px; max-width:100%; aspect-ratio:auto; border-radius:10px; }
+  .gg-reward-dialog-name { font-size:20px; line-height:1.5; margin:15px 0; overflow-wrap:anywhere; }
+  .gg-reward-payment { border:1px solid #d4d9ca; border-radius:10px; padding:12px; margin:0; }
+  .gg-reward-payment legend { font-size:13px; padding:0 5px; }
+  .gg-reward-payment label { display:flex; align-items:center; gap:10px; min-height:55px; font-size:14px; cursor:pointer; }
+  .gg-reward-payment small { display:block; margin-top:3px; color:#6b7565; font-size:12px; }
+  .gg-reward-payment input { width:18px; height:18px; accent-color:#22564c; }
+  .gg-reward-payment label:has(input:disabled) { color:#848b7d; }
+  .gg-reward-after { padding:12px; background:#eaf1e4; border-radius:9px; font-size:14px; font-weight:700; }
+  .gg-reward-help { margin:8px 0 16px; font-size:12px; color:#67705d; line-height:1.7; }
+  .gg-reward-dialog-actions { display:grid; grid-template-columns:1fr 1.5fr; gap:10px; }
+  .gg-reward-admin { margin-bottom:26px; }
+  .gg-reward-admin-layout { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:22px; }
+  .gg-reward-admin-layout.gg-reward-editing { grid-template-columns:minmax(0,1.3fr) minmax(280px,.9fr); }
+  .gg-reward-admin-list { min-width:0; overflow:auto; border:1px solid #d7d0c4; border-radius:13px; background:#fff; }
+  .gg-reward-admin-list table { border-collapse:collapse; width:100%; font-size:14px; }
+  .gg-reward-admin-list th { background:#efeee6; font-weight:700; text-align:left; padding:13px 14px; white-space:nowrap; }
+  .gg-reward-admin-list td { border-top:1px solid #e2ddd3; padding:14px; }
+  .gg-reward-admin-list td:nth-child(2) { white-space:nowrap; }
+  .gg-reward-admin-list td:nth-child(2)>strong { font-size:19px; }
+  .gg-reward-admin-list td:last-child { text-align:right; }
+  .gg-reward-admin-list .gg-reward-empty { margin:14px; }
+  .gg-reward-admin-name { display:flex; gap:12px; align-items:center; min-width:0; }
+  .gg-reward-admin-name .gg-reward-photo { width:66px; height:66px; border-radius:8px; flex-shrink:0; }
+  .gg-reward-admin-name strong { display:block; min-width:70px; overflow-wrap:anywhere; }
+  .gg-reward-admin-name small { color:#7c7062; display:block; margin-top:5px; font-size:11px; }
+  .gg-reward-editor { min-width:0; padding:20px; background:#fff; border:1px solid #b8bcab; border-radius:14px; }
+  .gg-reward-editor fieldset { padding:0; margin:0; border:0; min-width:0; }
+  .gg-reward-editor label { display:block; font-size:14px; font-weight:700; margin:18px 0 8px; }
+  .gg-reward-editor fieldset>label:first-child { margin-top:0; }
+  .gg-reward-editor input:not([type=checkbox]) { box-sizing:border-box; width:100%; min-height:44px; padding:10px; border:1px solid #bdc6b5; border-radius:8px; background:#fff; color:#263d2d; font:inherit; }
+  .gg-reward-editor .gg-reward-photo { border:1px solid #d4d6cc; border-radius:10px; margin-bottom:10px; aspect-ratio:1.5; }
+  .gg-reward-editor .gg-reward-file { font-size:12px!important; padding:7px!important; }
+  .gg-reward-editor .gg-reward-file::file-selector-button { padding:7px 9px; margin-right:10px; border:1px solid #809b87; border-radius:5px; background:#f4f8ef; color:#2c513b; cursor:pointer; }
+  .gg-reward-cost-input { display:flex; align-items:center; gap:12px; }
+  .gg-reward-cost-input input { max-width:180px; }
+  .gg-reward-cost-input>span { font-size:13px; white-space:nowrap; }
+  .gg-reward-editor .gg-reward-primary { margin-top:22px; width:100%; }
+  .gg-reward-checkbox { display:flex!important; align-items:center; gap:9px; font-size:13px!important; font-weight:500!important; line-height:1.6; }
+  .gg-reward-checkbox input { width:18px; height:18px; accent-color:#22564c; }
+  .gg-reward-deliveries { margin-bottom:30px; }
+  .gg-reward-deliveries>.gg-reward-checkbox { margin-bottom:18px; }
+  .gg-reward-deliveries .gg-reward-panel-heading>span { color:#5d6c56; font-size:13px; }
+  .gg-reward-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  :is(.gg-reward-shop,.gg-reward-admin,.gg-reward-deliveries,.gg-reward-dialog,.gg-reward-wallet) :is(button,input,summary):focus-visible { outline:3px solid #b49c50; outline-offset:3px; }
+  @media(min-width:760px) { .gg-reward-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+  @media(max-width:900px) { .gg-reward-admin-layout.gg-reward-editing { grid-template-columns:minmax(0,1fr); } .gg-reward-editor { order:-1; } }
+  @media(max-width:540px) {
+    .gg-reward-shop h2,.gg-reward-admin h2,.gg-reward-deliveries h2 { font-size:22px; }
+    .gg-reward-wallet { grid-template-columns:1fr; gap:10px; }
+    .gg-reward-balance { padding:15px; }
+    .gg-reward-ticket-balance { padding:12px 15px; }
+    .gg-reward-ticket-balance>div { flex:1; display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
+    .gg-reward-ticket-balance p { margin:0; }
+    .gg-reward-ticket-balance small { flex-basis:100%; margin:0; }
+    .gg-reward-ticket-balance strong { font-size:24px; }
+    .gg-reward-wallet-compact { grid-template-columns:1fr 1fr; }
+    .gg-reward-wallet-compact>.gg-reward-primary { grid-column:1/-1; }
+    .gg-reward-wallet-compact .gg-reward-balance { gap:8px; }
+    .gg-reward-wallet-compact .gg-reward-ticket-balance>div { display:block; }
+    .gg-reward-wallet-compact .gg-reward-balance>div>span,.gg-reward-wallet-compact .gg-reward-ticket-balance>div>span { font-size:11px; }
+    .gg-reward-wallet-compact .gg-reward-stamp { display:none; }
+    .gg-reward-grid { gap:11px; }
+    .gg-reward-card { border-radius:12px; }
+    .gg-reward-card-body { padding:11px; }
+    .gg-reward-card-body h3 { font-size:14px; margin-bottom:7px; }
+    .gg-reward-cost { font-size:10px; margin-bottom:10px; }
+    .gg-reward-cost strong { font-size:23px; }
+    .gg-reward-cost>span { margin-right:4px; }
+    .gg-reward-card .gg-reward-primary { padding:8px 4px; font-size:12px; }
+    .gg-reward-history-row { gap:10px; flex-wrap:wrap; padding:12px; }
+    .gg-reward-history-row .gg-reward-photo { width:58px; height:58px; }
+    .gg-reward-history-copy { flex-basis:calc(100% - 70px); }
+    .gg-reward-status { margin-left:68px; }
+    .gg-reward-admin-list th,.gg-reward-admin-list td { padding:10px 8px; font-size:12px; }
+    .gg-reward-admin-name { gap:7px; }
+    .gg-reward-admin-name .gg-reward-photo { width:42px; height:42px; }
+    .gg-reward-admin-name strong { min-width:40px; }
+    .gg-reward-admin-list .gg-reward-secondary { padding:6px 10px; min-height:38px; font-size:12px; }
+    .gg-reward-unit { display:block; font-size:10px; }
+    .gg-reward-editor { padding:16px; }
+    .gg-reward-dialog { padding:18px; }
+  }
   .gg-mission-settings { flex:1 0 100%; min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:12px; margin:4px 0 8px; }
   .gg-mission-setting { display:grid; align-content:start; gap:6px; min-width:0; padding:10px 12px; background:#f8f6f2; border:1px solid #e4dfd6; border-radius:10px; }
   .gg-mission-setting strong { font-size:14px; }
@@ -4105,8 +4396,14 @@ const css = `
   .gg-reveal h3 { color:#fff2b8!important; font-size:clamp(20px,5vw,28px); margin:8px 0 14px; line-height:1.4; }
   .gg-reveal .gg-reveal-mission { background:#fff7e7; color:#28123f!important; border-radius:14px; padding:16px; font-size:clamp(17px,4vw,23px); font-weight:800; line-height:1.65; overflow-wrap:anywhere; margin:12px 0; }
   .gg-reveal .gg-reveal-hint { color:#fff2d8!important; font-size:14px; line-height:1.7; margin:10px 0 0; }
-  .gg-reveal-coin { border:3px solid #ffd65c; background:radial-gradient(ellipse at top,#9e560e,#3f175b 85%); box-shadow:0 0 24px #ffb83666; }
-  .gg-reveal-coin .gg-reveal-icon { width:72px; height:72px; margin:12px auto; border-radius:50%; line-height:64px; box-sizing:border-box; border:5px double #fff0a4; color:#814109; background:linear-gradient(135deg,#fff4ae,#ffc333 65%,#df851c); box-shadow:0 5px 0 #a45b15; animation:ggCoinPop .7s both; }
+  .gg-reveal-ticket { border:2px solid #d9bc76; background:radial-gradient(ellipse at top,#456b53,#123a32 85%); box-shadow:0 0 24px #bd995b40; }
+  .gg-reward-ticket-art { position:relative; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; aspect-ratio:1.8; padding:10px 16px; color:#174d3f; background:#fff1c7; border:4px double #997835; border-radius:9px; box-shadow:0 7px 14px #241b1440; text-align:center; }
+  .gg-reward-ticket-art::before,.gg-reward-ticket-art::after { content:''; position:absolute; top:calc(50% - 6px); width:12px; height:12px; background:#e9d8ad; border-radius:50%; }
+  .gg-reward-ticket-art::before { left:-8px; }.gg-reward-ticket-art::after { right:-8px; }
+  .gg-reward-ticket-art small { font-size:12px; line-height:1.2; font-weight:700; letter-spacing:.05em; }
+  .gg-reward-ticket-art strong { font-size:25px; line-height:1.2; font-weight:800; letter-spacing:.08em; }
+  .gg-reward-ticket-art span { font-size:10px; line-height:1.4; border-top:1px dashed #b99b61; padding-top:3px; }
+  .gg-reveal-ticket-art { width:min(210px,78%); margin:18px auto; animation:ggDecGiftFly 1.2s ease-out both; }
   .gg-reveal-sparkles { pointer-events:none; position:absolute; inset:0; }
   .gg-reveal-sparkles span { position:absolute; color:#fddc80; left:calc(5% + var(--i)*8%); top:12%; opacity:0; }
   .gg-reveal-done .gg-reveal-sparkles span { animation:ggConfetti 1.7s ease-out both; animation-delay:calc(var(--i)*.035s); }
@@ -4118,7 +4415,6 @@ const css = `
   @keyframes ggStarGrow { to { transform:scale(3); opacity:0; } }
   @keyframes ggRayTurn { to { transform:rotate(100deg); } }
   @keyframes ggRevealIn { from { opacity:0; transform:translateY(12px) scale(.96); } to { opacity:1; transform:none; } }
-  @keyframes ggCoinPop { from { transform:scale(.3) rotate(-30deg); } 65% { transform:scale(1.2) rotate(8deg); } to { transform:none; } }
   @keyframes ggConfetti { 0%{opacity:0;transform:translateY(-15px) scale(.5)} 20%{opacity:1} 100%{opacity:0;transform:translateY(210px) rotate(150deg)} }
   @media(prefers-reduced-motion:reduce) { .gg-reveal *, .gg-reveal, .gg-machine-wrap { animation:none!important; } }
   @keyframes pop { 0% { transform: scale(0.85); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
@@ -4246,7 +4542,6 @@ const css = `
   .november-theme .gg-proposal-panel button { padding:10px 14px; border:1px solid #cbbd9b; border-radius:10px; background:#fff9eb; color:#4c5233; }
   .november-theme .gg-reveal { margin:20px 14px 0; border-color:#b7a263; background:radial-gradient(ellipse at top,#678453,#203c2c); }
   .november-theme .gg-reveal-skip { background:#294932; border-color:#c3cca2; }
-  .november-theme .gg-reveal-coin { background:radial-gradient(ellipse at top,#a57a2d,#3b4b29 85%); border-color:#e6bc60; }
   .november-theme .gg-capsule-bottom { background:linear-gradient(140deg,#dbc784,#5b793e); }
   .november-theme .gg-login-wrap { background:radial-gradient(ellipse at top,#f0d6a6,#faf6ed 70%)!important; }
   .november-theme .gg-login-card { background:#fffcf5!important; border:1px solid #dac6a3!important; box-shadow:0 15px 50px #86622c18; }
@@ -4362,7 +4657,9 @@ const css = `
   .gg-dec-finale { overflow:hidden; background:#3c3128; container-type:inline-size; }
   .gg-dec-finale-art { background-position:center; background-size:cover; background-repeat:no-repeat; }
   .gg-dec-performance { display:block; position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; }
-  .gg-dec-santa .gg-dec-finale-art { background-image:url('../assets/december/santa-pose.webp'); }
+  .gg-dec-santa .gg-dec-finale-art { background-image:url('../assets/december/santa-ticket-pose.webp'); animation:ggDecSantaWelcome .65s ease-out both; }
+  .gg-dec-gift-ticket { position:absolute; z-index:2; left:3%; top:23%; width:38%; padding:5% 2%; gap:2px; transform:rotate(-9deg); animation:ggDecGiftFly 1.4s cubic-bezier(.18,.72,.26,1) both; }
+  .gg-dec-gift-ticket small { font-size:clamp(8px,1.7cqw,16px); }.gg-dec-gift-ticket strong { font-size:clamp(13px,3.3cqw,28px); }.gg-dec-gift-ticket span { font-size:clamp(7px,1.35cqw,12px); }
   .gg-dec-santa .gg-dec-finale { background:#3c5540; }
   .gg-dec-santa .gg-dec-finale-art,.gg-dec-satan .gg-dec-finale-art { left:auto; width:66.667%; }
   .gg-dec-satan .gg-dec-finale { background:#903e35; }
@@ -4380,6 +4677,7 @@ const css = `
   .gg-dec-santa .gg-dec-finale-title h4,.gg-dec-satan .gg-dec-finale-title h4 { color:#ffedc7; font-size:clamp(19px,7.1cqw,64px); line-height:1.25; letter-spacing:.01em; white-space:nowrap; }
   .gg-dec-santa .gg-dec-finale-title small,.gg-dec-satan .gg-dec-finale-title small { display:block; margin-bottom:.65em; color:#ffedc7; font:700 clamp(10px,2.5cqw,22px)/1.4 system-ui,sans-serif; letter-spacing:.08em; }
   .gg-dec-santa .gg-dec-finale-title h4 { font-size:clamp(16px,5.8cqw,50px); }
+  .gg-dec-santa .gg-dec-finale-title h4>span { display:block; }
   .gg-dec-compact { margin-bottom:24px; border-radius:12px; overflow:hidden; }
   .gg-dec-login-poster { display:flex; flex-direction:column; align-items:center; padding-bottom:9px; background:#324e3a; }
   .gg-dec-login-poster::before { content:''; display:block; width:100%; aspect-ratio:2; margin-bottom:7px; background:url('../assets/december/santa-satan.webp') center/cover; }
@@ -4423,6 +4721,8 @@ const css = `
 
   @keyframes ggDecReveal { from{opacity:.1} 50%{opacity:1} to{opacity:.7} }
   @keyframes ggDecLetter { from{opacity:0;transform:translateY(55%) scale(.35) rotate(-22deg)} 70%{opacity:1;transform:scale(1.12) rotate(7deg)} to{transform:rotate(-4deg)} }
+  @keyframes ggDecSantaWelcome { from{opacity:.25;transform:translateY(8%)} 70%{opacity:1;transform:translateY(-2%)} to{opacity:1;transform:none} }
+  @keyframes ggDecGiftFly { 0%{opacity:0;transform:translate(48%,90%) scale(.12) rotate(45deg)} 36%{opacity:1;transform:translate(5%,-28%) scale(.85) rotate(-19deg)} 68%{transform:translate(-7%,3%) scale(1.1) rotate(5deg)} 100%{opacity:1;transform:rotate(-9deg)} }
   @keyframes ggDecStar { from{opacity:1;transform:rotate(calc(var(--n)*45deg)) translateY(-20px) scale(.35)} to{opacity:0;transform:rotate(calc(var(--n)*45deg)) translateY(clamp(-140px,-16vw,-60px)) scale(1.15)} }
   @media(max-width:420px){.gg-dec-marquee { min-height:58px; padding:6px 64px; }.gg-dec-sound,.gg-dec-skip { padding:5px 7px; right:5px; font-size:10px; }}
   @media(prefers-reduced-motion:reduce){ .gg-dec-hero *, .gg-dec-hero *::before, .gg-dec-hero *::after { animation:none!important; } .gg-dec-performance { display:none; } .gg-dec-stars { display:none; } }
