@@ -70,7 +70,7 @@ function rewardBalance(data, studentId) {
   const pastSpending = (data.halloweenCoins?.entries || []).filter(entry => entry.studentId === studentId && entry.source === 'exchange')
     .reduce((total, entry) => total + entry.stampCost, 0);
   const shop = data.rewardShop;
-  const spentStamps = pastSpending + shop.exchanges.filter(exchange => exchange.studentId === studentId && exchange.payment === 'stamps')
+  const spentStamps = pastSpending + shop.exchanges.filter(exchange => exchange.studentId === studentId)
     .reduce((total, exchange) => total + exchange.stampCost, 0);
   return {
     totalStamps, spentStamps, availableStamps: Math.max(0, totalStamps - spentStamps),
@@ -186,7 +186,7 @@ function derived(data) {
 function view(row,session) {
   if(!row.data) return {version:row.version,data:null};
   const communityGoal=coinCommunityGoal(row.data);
-  if(session.role==='admin') return {version:row.version,data:{...row.data,halloweenCoins:{...coinState(row.data),communityGoal}}};
+  if(session.role==='admin') return {version:row.version,data:{...row.data,rewardShop:{...row.data.rewardShop,ticketStampValue:REWARD_TICKET_STAMP_VALUE},halloweenCoins:{...coinState(row.data),communityGoal}}};
   const allowed=['rewardShop','halloweenCoins','missions','draws','students','rankPrizes','rankPrizeMonth','rankPrizeHistory','rankRules','rankMonth','studentRanks','rankHistory','milestonePrizes','deliveries','prizeClaims','hiddenMissions','testMissions','achievements','prizeSuggestions','missionSuggestions','lastPromotionYear','dailyPullLimit'];
   const d=structuredClone(Object.fromEntries(allowed.filter(k=>Object.hasOwn(row.data,k)).map(k=>[k,row.data[k]]))),id=session.student_id;
   d.missionSuggestions=(d.missionSuggestions||[]).filter(x=>x.studentId===id);
@@ -214,6 +214,7 @@ function view(row,session) {
   d.halloweenCoins={stampCost:coinState(row.data).stampCost,entries:coinState(row.data).entries.filter(e=>e.studentId===id),communityGoal};
   d.rewardShop = {
     schemaVersion: 1,
+    ticketStampValue: REWARD_TICKET_STAMP_VALUE,
     prizes: row.data.rewardShop.prizes.filter(prize => prize.active).map(({createdRequestId, ...prize}) => prize),
     tickets: row.data.rewardShop.tickets.filter(ticket => ticket.studentId === id),
     exchanges: row.data.rewardShop.exchanges.filter(exchange => exchange.studentId === id),
@@ -222,6 +223,7 @@ function view(row,session) {
   d.hiddenMissions=[]; d.testMissions=[];
   return {version:row.version,data:d};
 }
+const REWARD_TICKET_STAMP_VALUE = 5;
 function decemberProbabilities(date) {
   if (typeof date !== 'string' || !/^2026-12-(0[1-9]|[12][0-9]|3[01])$/.test(date)) return null;
   const day = Number(date.slice(-2));
@@ -491,23 +493,31 @@ export async function handler(req) {
           const prize = shop.prizes.find(prize => prize.id === b.prizeId && prize.active);
           if (!prize) fail(404, 'この景品は現在交換できません。一覧を確認してください');
           if (b.expectedRevision !== prize.revision) fail(409, '景品の内容が変更されました。最新の内容を確認してください');
-          if (!['stamps','ticket'].includes(b.payment)) fail(400, '交換方法を選んでください');
+          if (!['stamps','mixed','ticket'].includes(b.payment)) fail(400, '交換方法を選んでください');
+          // Replay completed requests above before applying the new ticket value.
+          // An older confirmation must never silently start charging stamps.
+          if (b.payment === 'ticket' && b.ticketIds === undefined) fail(409, 'チケットは1枚でスタンプ5個分になりました。画面を再読み込みして、交換内容を確認してください');
+          const ticketIds = b.ticketIds === undefined && b.payment === 'stamps' ? [] : b.ticketIds;
+          if (!Array.isArray(ticketIds) || ticketIds.some(ticketId => typeof ticketId !== 'string' || !ticketId) || new Set(ticketIds).size !== ticketIds.length) fail(400, '使うチケットを重複なく選んでください');
+          if (ticketIds.length > Math.ceil(prize.stampCost / REWARD_TICKET_STAMP_VALUE)) fail(400, 'この景品の交換に必要な枚数までチケットを選んでください');
+          const stampCost = Math.max(0, prize.stampCost - REWARD_TICKET_STAMP_VALUE * ticketIds.length);
+          const payment = ticketIds.length ? (stampCost ? 'mixed' : 'ticket') : 'stamps';
+          if (b.payment !== payment) fail(400, 'チケットとスタンプの交換内容を確認してください');
+          if (!Number.isSafeInteger(b.expectedAvailableStamps) || b.expectedAvailableStamps < 0) fail(400, '交換前のスタンプ数を確認できません。画面を再読み込みしてください');
           const balance = rewardBalance(data, id);
-          let ticket = null;
-          if (b.payment === 'stamps') {
-            if (b.expectedAvailableStamps !== balance.availableStamps) fail(409, 'スタンプ数が変わりました。最新の残数を確認してください');
-            if (balance.availableStamps < prize.stampCost) fail(403, '交換に使えるスタンプが足りません');
-          } else {
-            ticket = shop.tickets.find(ticket => ticket.id === b.ticketId && ticket.studentId === id);
-            if (!ticket || ticket.usedAt) fail(409, 'この景品交換チケットは使えません。最新の残数を確認してください');
-          }
+          if (b.expectedAvailableStamps !== balance.availableStamps) fail(409, 'スタンプ数が変わりました。最新の残数を確認してください');
+          const selectedTicketIds = new Set(ticketIds);
+          const tickets = shop.tickets.filter(ticket => ticket.studentId === id && selectedTicketIds.has(ticket.id) && !ticket.usedAt && !ticket.exchangeId);
+          if (tickets.length !== ticketIds.length) fail(409, '選んだ景品交換チケットは使えません。最新の残数を確認してください');
+          if (balance.availableStamps < stampCost) fail(403, '交換に使えるスタンプが足りません');
           const createdAt = new Date().toISOString();
           const exchange = {
             id:uid(), studentId:id, prizeId:prize.id, prizeName:prize.name,
-            payment:b.payment, stampCost:b.payment === 'stamps' ? prize.stampCost : 0,
-            ticketId:ticket?.id || null, createdAt, deliveredAt:null, requestId:b.requestId
+            payment, stampCost, prizeStampCost:prize.stampCost,
+            ticketIds:[...ticketIds], ticketCount:ticketIds.length, ticketStampValue:REWARD_TICKET_STAMP_VALUE,
+            createdAt, deliveredAt:null, requestId:b.requestId
           };
-          if (ticket) Object.assign(ticket, {usedAt:createdAt, exchangeId:exchange.id});
+          for (const ticket of tickets) Object.assign(ticket, {usedAt:createdAt, exchangeId:exchange.id});
           shop.exchanges.push(exchange);
           result = exchange;
         } else if(b.action==='exchange_coin') {

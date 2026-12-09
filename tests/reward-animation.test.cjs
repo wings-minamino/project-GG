@@ -40,12 +40,17 @@ for (const file of ['index.html', 'admin/index.html']) {
     const result = {id: 'santa-ticket', decemberOutcome: 'santa', ticketReward: true, missionText: '景品交換チケット1枚プレゼント！'};
     const santa = context.DecemberStage({phase: 'done', result});
     assert.ok(text(santa).includes('景品交換チケット 1枚獲得！'));
-    assert.ok(text(santa).includes('好きな景品1つと交換'));
+    assert.ok(text(santa).includes('5スタンプ分'));
+    assert.ok(text(santa).includes('スタンプと一緒に景品交換に使える'));
+    assert.ok(!text(santa).includes('好きな景品'));
     assert.ok(nodes(santa).some(node => node.props.className?.includes('gg-dec-gift-ticket')));
     assert.equal(nodes(santa).filter(node => node.tag === 'video').length, 0, 'Santa must never play the old coin film');
     assert.ok(!text(santa).includes('コイン'));
     const fallback = context.GachaReveal({phase: 'done', result});
     assert.ok(text(fallback).includes('景品交換チケット1枚 当選！'));
+    assert.ok(text(fallback).includes('5スタンプ分'));
+    assert.ok(text(fallback).includes('スタンプと一緒に景品交換に使える'));
+    assert.ok(!text(fallback).includes('好きな景品'));
     assert.ok(!text(fallback).includes('コイン'));
     const satanResult = {id: 'satan', decemberOutcome: 'satan', missionText: '課題を2セット'};
     const satan = context.DecemberStage({phase: 'done', result: satanResult, satanLock: satanResult});

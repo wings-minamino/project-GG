@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="robots" content="noindex, nofollow, noarchive">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2Unxw2h67a3O2shSYYZfKbF80nOZfn9rK/xTsvnUxN0=' 'sha256-NfT5dPSyvNRNpzljNH+JUuNB+DkJ5EmCJ9Tia5j2bw0=' 'sha256-12djno78oTOv/UPAMuY0YSAUYz/bdTqUuVzOVgUx/R4='; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src https://phswoncmibtmihpmlvdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2Unxw2h67a3O2shSYYZfKbF80nOZfn9rK/xTsvnUxN0=' 'sha256-NfT5dPSyvNRNpzljNH+JUuNB+DkJ5EmCJ9Tia5j2bw0=' 'sha256-jVuapPJfdeYO7XK9A6N2pCB3bE7PZp73dkylRWPyMWg='; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src https://phswoncmibtmihpmlvdg.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>プロジェクトGG 講師用</title>
@@ -942,6 +942,7 @@ function GachaMissionApp() {
     try {const result=await api(c.pending);c.pending=null;applyCloud(result);}
     catch(e){
       setSaveError(true);setSyncMessage(e.message+' 未保存です。');
+      if(e.status>=400 && e.status<500)c.pending=null;
       if(e.status===409){c.pending=null;const r=await api({action:'get'});applyCloud(r);window.alert(e.message);}
     } finally {c.busy=false;setSyncBusy(false);}
   }
@@ -1529,6 +1530,9 @@ function GachaMissionApp() {
     isMobile: isMobile
   }), React.createElement('div',{style:{marginTop:24}},React.createElement(MissionProposalPanel,{admin:false,proposals:missionSuggestions.filter(x=>x.studentId===currentStudentId),onAction:studentAction}))) : /*#__PURE__*/React.createElement(StudentPrizeView, {
     rewardShop,
+    syncPending:syncBusy || !!cloud.current.pending,
+    syncBusy,
+    onRewardRetry:()=>cloud.current.pending ? saveCloud() : refreshCloud(),
     onRewardAction:studentAction,
     studentMonth: studentMonth,
     setStudentMonth: setStudentMonth,
@@ -1940,7 +1944,7 @@ function PrizeTicketArtwork({className=''}) {
   return h('div',{className:'gg-reward-ticket-art '+className,'aria-hidden':true},
     h('small',null,'景品交換'),
     h('strong',null,'チケット'),
-    h('span',null,'好きな景品を1つ'));
+    h('span',null,'5スタンプ分'));
 }
 
 function DecemberSnow() {
@@ -2025,7 +2029,7 @@ function DecemberStage({phase,result,satanLock,onPull,onOpen,onSkip,canPull}) {
     h('div',{className:'gg-dec-sr',role:'status','aria-live':'polite'},done?titles[outcome]:captions[phase]),
     sealed?h('div',{className:'gg-dec-result',role:'status'},h('strong',null,satanLock.missionText),h('p',null,sealMessage)):
     done?h('div',{className:'gg-dec-result',role:'status'},h('strong',null,outcome==='santa'?'景品交換チケット 1枚獲得！':result.missionText),
-      h('p',null,outcome==='santa'?'景品ページで、好きな景品1つと交換できるよ。':outcome==='satan'?'課題の量は通常の2倍。達成を報告して先生が承認すると、次のガチャが引けるよ。':'達成したら先生に報告しよう。')):
+      h('p',null,outcome==='santa'?'1枚で5スタンプ分。スタンプと一緒に景品交換に使えるよ。':outcome==='satan'?'課題の量は通常の2倍。達成を報告して先生が承認すると、次のガチャが引けるよ。':'達成したら先生に報告しよう。')):
       h('div',{className:'gg-dec-outcomes','aria-label':'ガチャの内容'},[['通常','ミッション'],['サンタ','景品交換チケット1枚'],['サタン','課題2倍']].map(([name,label])=>h('div',{key:name},h('strong',null,name),h('span',null,label)))),
     !done&&!sealed&&h('p',{className:'gg-dec-rule'},'サタンが出たら、課題を達成して先生が承認するまでガチャはお休み。'));
 }
@@ -2201,7 +2205,7 @@ function GachaReveal({phase,result,onSkip}) {
         ticket?h(PrizeTicketArtwork,{className:'gg-reveal-ticket-art'}):h('div',{className:'gg-reveal-icon','aria-hidden':true},isNovemberSeason()?'✦':'🎃'),
         h('h3',null,ticket?'景品交換チケット1枚 当選！':'ミッションが届いた！'),
         h('p',{className:'gg-reveal-mission'},result.missionText),
-        h('p',{className:'gg-reveal-hint'},ticket?'景品ページで、好きな景品1つと交換できるよ。':'クリアしたら「達成を報告」を押してね。')):h('p',{className:'gg-reveal-caption'},caption)),
+        h('p',{className:'gg-reveal-hint'},ticket?'1枚で5スタンプ分。スタンプと一緒に景品交換に使えるよ。':'クリアしたら「達成を報告」を押してね。')):h('p',{className:'gg-reveal-caption'},caption)),
     !done&&phase!=='waiting'&&onSkip&&h('button',{type:'button',className:'gg-reveal-skip',onClick:onSkip},'演出をスキップ'));
 }
 
@@ -2281,7 +2285,7 @@ function participationNextStep({rewardShop,myActive,canPull,limitReached,isAnima
   const active=orderStudentMissions(myActive).filter(draw=>draw.status==='進行中');
   if(active.length)return {title:'まずはこのミッションに挑戦',description:active[0].missionText,label:'ミッションを確認',target:'gg-mission-'+active[0].id,deadline:missionDeadlineLabel(active[0].deadline)};
   if(isAnimating)return {title:'ミッションを抽選中',description:'結果が出たら、内容を確認しよう。'};
-  if(rewardShop?.balance?.availableTickets>0)return {title:'景品交換チケットが使えるよ',description:'好きな景品1つを選んで交換しよう。',label:'景品をえらぶ',target:'gg-reward-shop'};
+  if(rewardShop?.balance?.availableTickets>0)return {title:'景品交換チケットが使えるよ',description:'1枚で5スタンプ分。スタンプと一緒に景品交換に使おう。',label:'景品をえらぶ',target:'gg-reward-shop'};
   if((rewardShop?.exchanges||[]).some(entry=>!entry.deliveredAt))return {title:'交換した景品を先生から受け取ろう',description:'景品ページの交換履歴で確認できます。',label:'景品ページへ',target:'gg-reward-shop'};
   if(myActive.some(draw=>draw.status==='承認待ち'))return {title:'報告できたね！先生の確認を待とう',description:canPull?'確認が終わるとスタンプが増えるよ。次のミッションも引けます。':'確認が終わるとスタンプが増えるよ。授業のときに先生に伝えてね。',label:canPull?'次のミッション抽選へ':'報告したミッションを確認',target:canPull?'gg-mission-draw':'gg-student-missions'};
   if(canPull)return {title:'ミッションを1つ引いてみよう',description:'内容を確認して、できることから始めよう。',label:'ミッション抽選へ',target:'gg-mission-draw'};
@@ -2507,9 +2511,39 @@ function RewardPhoto({image, name, className = ''}) {
     : h('span', {className:'gg-reward-photo-placeholder'}, h('span', {'aria-hidden':true}, '▧'), '写真を準備中'));
 }
 
+function rewardTicketStampValue(shop) {
+  return Number.isSafeInteger(shop?.ticketStampValue) && shop.ticketStampValue > 0 ? shop.ticketStampValue : 5;
+}
+
+function rewardPaymentPlan(prize, shop, ticketCount = 0) {
+  const balance = shop?.balance;
+  const availableStamps = balance?.availableStamps || 0;
+  const unusedTickets = (shop?.tickets || []).filter(ticket => !ticket.usedAt && !ticket.exchangeId);
+  const availableTickets = Math.min(balance?.availableTickets || 0, unusedTickets.length);
+  const ticketStampValue = rewardTicketStampValue(shop);
+  const maxTickets = Math.min(availableTickets, Math.ceil(prize.stampCost / ticketStampValue));
+  const minimumTickets = Math.max(0, Math.ceil((prize.stampCost - availableStamps) / ticketStampValue));
+  const shortfall = Math.max(0, prize.stampCost - availableStamps - availableTickets * ticketStampValue);
+  const validTicketCount = Number.isSafeInteger(ticketCount) && ticketCount >= 0 && ticketCount <= maxTickets;
+  const stampCost = validTicketCount ? Math.max(0, prize.stampCost - ticketCount * ticketStampValue) : null;
+  const overpayment = validTicketCount ? Math.max(0, ticketCount * ticketStampValue - prize.stampCost) : 0;
+  return {availableStamps, availableTickets, unusedTickets, ticketStampValue, maxTickets, minimumTickets, shortfall, validTicketCount, stampCost, overpayment,
+    canAfford:!!balance && shortfall === 0,
+    canConfirm:!!balance && validTicketCount && stampCost <= availableStamps,
+    payment:ticketCount === 0 ? 'stamps' : stampCost > 0 ? 'mixed' : 'ticket'};
+}
+
+function rewardExchangePaymentLabel(entry) {
+  if (!Array.isArray(entry.ticketIds) && entry.payment === 'ticket') return 'チケット1枚で交換（旧制度）';
+  const ticketCount = Array.isArray(entry.ticketIds) ? entry.ticketIds.length : 0;
+  if (!ticketCount) return entry.stampCost + 'スタンプで交換';
+  return 'チケット' + ticketCount + '枚' + (entry.stampCost > 0 ? ' ＋ ' + entry.stampCost + 'スタンプ' : '') + 'で交換';
+}
+
 function RewardWallet({shop, compact = false, onOpen}) {
   const h = React.createElement;
   const balance = shop?.balance;
+  const ticketStampValue = rewardTicketStampValue(shop);
   return h('section', {className:'gg-reward-wallet' + (compact ? ' gg-reward-wallet-compact' : ''), 'aria-label':'交換に使えるスタンプとチケット'},
     h('div', {className:'gg-reward-balance'},
       h('span', {className:'gg-reward-stamp', 'aria-hidden':true}, '★'),
@@ -2519,30 +2553,47 @@ function RewardWallet({shop, compact = false, onOpen}) {
       h('span', {className:'gg-reward-ticket-symbol', 'aria-hidden':true}, '✦'),
       h('div', null, h('span', null, '景品交換チケット'),
         h('p', null, h('strong', null, balance ? balance.availableTickets : '—'), ' 枚'),
-        !compact && h('small', null, '1枚で好きな景品1つと交換'))),
+        h('small', null, '1枚＝' + ticketStampValue + 'スタンプ分'))),
+    !compact && balance && h('p', {className:'gg-reward-wallet-total'}, 'スタンプとチケットで合計 ', h('strong', null, balance.availableStamps + balance.availableTickets * ticketStampValue), ' スタンプ分使えます'),
     onOpen && h('button', {type:'button', className:'gg-reward-primary', onClick:onOpen}, '景品をえらぶ ›'));
 }
 
-function RewardExchangeDialog({selection, shop, onAction, onClose, onSuccess}) {
+function RewardExchangeDialog({selection, shop, syncPending = false, syncBusy = false, onRetry, onAction, onClose, onSuccess}) {
   const h = React.createElement;
   const dialog = useRef(null);
   const submitting = useRef(false);
+  const retrying = useRef(false);
   const titleId = React.useId();
-  const [payment, setPayment] = useState(selection.payment);
+  const [ticketInput, setTicketInput] = useState(String(selection.ticketCount || 0));
   const [busy, setBusy] = useState(false);
+  const [retryBusy, setRetryBusy] = useState(false);
   const [message, setMessage] = useState('');
   const prize = selection.prize;
   const latestPrize = (shop.prizes || []).find(item => item.id === prize.id);
   const balance = shop.balance;
-  const ticket = (shop.tickets || []).find(item => !item.usedAt && !item.exchangeId);
+  const ticketCount = ticketInput === '' ? NaN : Number(ticketInput);
+  const plan = rewardPaymentPlan(prize, shop, ticketCount);
   const changed = !latestPrize || latestPrize.active === false || latestPrize.revision !== prize.revision;
-  const canUseStamps = !!balance && balance.availableStamps >= prize.stampCost;
-  const canConfirm = !!balance && !changed && (payment === 'ticket' ? !!ticket : canUseStamps);
+  const locked = busy || syncPending || syncBusy || retryBusy;
+  const canConfirm = !locked && !changed && plan.canConfirm;
   useEffect(() => {
     const element = dialog.current;
     element.showModal();
     return () => element.close();
   }, []);
+  function chooseTicketCount(value) {
+    if (!locked && !submitting.current) setTicketInput(value);
+  }
+  function closeDialog() {
+    if (!locked && !submitting.current && !retrying.current) onClose();
+  }
+  async function retryExchange() {
+    if (busy || syncBusy || retrying.current || submitting.current || !onRetry) return;
+    retrying.current = true;
+    setRetryBusy(true);
+    try {await onRetry();}
+    finally {retrying.current = false; setRetryBusy(false);}
+  }
   async function exchange(event) {
     event.preventDefault();
     if (submitting.current || !canConfirm) return;
@@ -2551,37 +2602,52 @@ function RewardExchangeDialog({selection, shop, onAction, onClose, onSuccess}) {
     setMessage('');
     try {
       const result = await onAction('exchange_prize', {
-        prizeId:prize.id, payment, expectedRevision:prize.revision, requestId:selection.requestId,
+        prizeId:prize.id, payment:plan.payment, expectedRevision:prize.revision, requestId:selection.requestId,
         expectedAvailableStamps:balance.availableStamps,
-        ...(payment === 'ticket' ? {ticketId:ticket.id} : {})
+        ticketIds:plan.unusedTickets.slice(0, ticketCount).map(ticket => ticket.id)
       });
       if (result) onSuccess(prize.name);
-      else setMessage('交換結果を確認できませんでした。画面下の同期状況を確認してください。');
+      else setMessage('交換結果を確認できませんでした。表示された同期状況をご確認ください。');
     } finally {
       submitting.current = false;
       setBusy(false);
     }
   }
-  return h('dialog', {ref:dialog, className:'gg-reward-dialog', 'aria-labelledby':titleId, onCancel:event => {event.preventDefault(); if (!busy) onClose();}},
+  return ReactDOM.createPortal(h('dialog', {ref:dialog, className:'gg-reward-dialog', 'aria-labelledby':titleId, onCancel:event => {event.preventDefault(); closeDialog();}},
     h('form', {onSubmit:exchange},
       h('div', {className:'gg-reward-panel-heading'}, h('h3', {id:titleId}, '交換内容を確認'),
-        h('button', {type:'button', className:'gg-reward-close', disabled:busy, onClick:onClose, 'aria-label':'交換をキャンセル'}, '×')),
+        h('button', {type:'button', className:'gg-reward-close', disabled:locked, onClick:closeDialog, 'aria-label':'交換をキャンセル'}, '×')),
       h(RewardPhoto, {image:prize.image, name:prize.name}),
       h('h4', {className:'gg-reward-dialog-name'}, prize.name),
-      h('fieldset', {className:'gg-reward-payment', disabled:busy}, h('legend', null, '交換方法'),
-        h('label', null, h('input', {type:'radio', name:titleId + '-payment', value:'stamps', checked:payment === 'stamps', disabled:!canUseStamps, onChange:() => setPayment('stamps')}),
-          h('span', null, 'スタンプで交換', h('small', null, prize.stampCost + 'スタンプ使用'))),
-        h('label', null, h('input', {type:'radio', name:titleId + '-payment', value:'ticket', checked:payment === 'ticket', disabled:!ticket, onChange:() => setPayment('ticket')}),
-          h('span', null, 'チケットで交換', h('small', null, '景品交換チケット1枚使用')))),
-      h('p', {className:'gg-reward-after'}, payment === 'ticket'
-        ? '交換後のチケット　' + Math.max(0, (balance?.availableTickets || 0) - 1) + '枚'
-        : '交換後のスタンプ　' + Math.max(0, (balance?.availableStamps || 0) - prize.stampCost) + 'スタンプ'),
+      h('p', {className:'gg-reward-dialog-cost'}, '必要 ' + prize.stampCost + 'スタンプ'),
+      h('fieldset', {className:'gg-reward-payment', disabled:locked}, h('legend', null, 'スタンプとチケットを組み合わせる'),
+        h('p', {className:'gg-reward-help'}, 'チケット1枚＝' + plan.ticketStampValue + 'スタンプ分。残りはスタンプで交換できます。'),
+        h('label', {htmlFor:titleId + '-ticket-count'}, '使うチケット枚数'),
+        h('div', {className:'gg-reward-ticket-counter'},
+          h('button', {type:'button', className:'gg-reward-secondary', 'aria-label':'使うチケットを1枚減らす', disabled:locked || !(ticketCount > 0), onClick:() => chooseTicketCount(String(Math.max(0, ticketCount - 1)))}, '−'),
+          h('input', {id:titleId + '-ticket-count', type:'number', inputMode:'numeric', min:0, max:plan.maxTickets, step:1, required:true, value:ticketInput, disabled:locked, 'aria-describedby':titleId + '-ticket-limit', onChange:event => chooseTicketCount(event.target.value)}),
+          h('span', null, '枚'),
+          h('button', {type:'button', className:'gg-reward-secondary', 'aria-label':'使うチケットを1枚増やす', disabled:locked || !(ticketCount < plan.maxTickets), onClick:() => chooseTicketCount(String(Math.min(plan.maxTickets, ticketCount + 1)))}, '＋')),
+        h('small', {id:titleId + '-ticket-limit'}, '使えるチケット ' + plan.availableTickets + '枚 ／ 今回は最大' + plan.maxTickets + '枚'),
+        !plan.validTicketCount && h('p', {role:'alert', className:'gg-reward-error'}, 'チケット枚数は0〜' + plan.maxTickets + '枚の整数で選んでください。')),
+      plan.validTicketCount && h('div', {className:'gg-reward-payment-summary', 'aria-live':'polite'},
+        h('p', null, '今回使うもの'),
+        h('strong', null, ticketCount > 0 ? 'チケット' + ticketCount + '枚 ＋ ' + plan.stampCost + 'スタンプ' : plan.stampCost + 'スタンプ')),
+      plan.overpayment > 0 && h('p', {className:'gg-reward-no-change', role:'note'}, 'チケット' + ticketCount + '枚は' + ticketCount * plan.ticketStampValue + 'スタンプ分です。差額' + plan.overpayment + 'スタンプ分のおつりは出ません。'),
+      plan.validTicketCount && !plan.canConfirm && h('p', {role:'alert', className:'gg-reward-error'}, 'この組み合わせでは、あと' + Math.max(0, plan.stampCost - plan.availableStamps) + 'スタンプ必要です。'),
+      h('div', {className:'gg-reward-after', 'aria-label':'交換前後の残高'},
+        h('small', null, '交換前 → 交換後'),
+        h('p', null, 'スタンプ　', plan.availableStamps, ' → ', plan.validTicketCount ? Math.max(0, plan.availableStamps - plan.stampCost) : '—', ' スタンプ'),
+        h('p', null, 'チケット　', plan.availableTickets, ' → ', plan.validTicketCount ? plan.availableTickets - ticketCount : '—', ' 枚')),
       changed && h('p', {role:'alert', className:'gg-reward-error'}, '景品の設定が更新されました。一覧から選び直してください。'),
       message && h('p', {role:'alert', className:'gg-reward-error'}, message),
+      syncPending && !busy && h('div', {className:'gg-reward-retry'},
+        h('p', {role:'status', className:'gg-reward-help'}, '交換結果を確認中です。再確認しても、同じ交換が二重に行われることはありません。'),
+        h('button', {type:'button', className:'gg-reward-secondary', disabled:syncBusy || retryBusy || !onRetry, onClick:retryExchange}, syncBusy || retryBusy ? '確認中…' : '交換結果を再確認')),
       h('p', {className:'gg-reward-help'}, '交換した景品は先生から受け取ってください。'),
       h('div', {className:'gg-reward-dialog-actions'},
-        h('button', {type:'button', className:'gg-reward-secondary', disabled:busy, onClick:onClose}, '戻る'),
-        h('button', {type:'submit', className:'gg-reward-primary', disabled:busy || !canConfirm}, busy ? '交換中…' : '交換を確定する'))));
+        h('button', {type:'button', className:'gg-reward-secondary', disabled:locked, onClick:closeDialog}, '戻る'),
+        h('button', {type:'submit', className:'gg-reward-primary', disabled:!canConfirm}, busy ? '交換中…' : '交換を確定する')))), document.body);
 }
 
 function RewardHistory({shop}) {
@@ -2592,7 +2658,7 @@ function RewardHistory({shop}) {
     exchanges.map(entry => h('article', {className:'gg-reward-history-row', key:entry.id},
       h(RewardPhoto, {image:entry.prizeImage || (shop.prizes || []).find(prize => prize.id === entry.prizeId)?.image, name:entry.prizeName}),
       h('div', {className:'gg-reward-history-copy'}, h('h3', null, entry.prizeName),
-        h('p', null, entry.payment === 'ticket' ? 'チケット1枚で交換' : entry.stampCost + 'スタンプで交換'),
+        h('p', null, rewardExchangePaymentLabel(entry)),
         h('time', {dateTime:entry.createdAt}, new Date(entry.createdAt).toLocaleDateString('ja-JP', {timeZone:'Asia/Tokyo'}))),
       h('span', {className:'gg-reward-status' + (entry.deliveredAt ? ' gg-reward-received' : '')}, entry.deliveredAt ? '受け取り済み' : '先生から受け取り待ち'))),
     (shop.tickets || []).length > 0 && h('details', {className:'gg-reward-legacy'}, h('summary', null, 'チケットの獲得履歴'),
@@ -2606,7 +2672,6 @@ function StudentPrizeView(props) {
   const [selection, setSelection] = useState(null);
   const [message, setMessage] = useState('');
   const shop = props.rewardShop || {prizes:[], tickets:[], exchanges:[]};
-  const balance = shop.balance;
   const prizes = (shop.prizes || []).filter(prize => prize.active !== false);
   useEffect(() => {
     if (selection && (shop.exchanges || []).some(entry => entry.requestId === selection.requestId)) completed(selection.prize.name);
@@ -2626,18 +2691,16 @@ function StudentPrizeView(props) {
     tab === 'catalog' ? h('div', {className:'gg-reward-grid'},
       prizes.length === 0 && h('p', {className:'gg-reward-empty'}, '景品の準備中です。先生からのお知らせを待ってね。'),
       prizes.map(prize => {
-        const affordable = !!balance && balance.availableStamps >= prize.stampCost;
-        const hasTicket = !!balance && balance.availableTickets > 0;
-        const shortfall = Math.max(0, prize.stampCost - (balance?.availableStamps || 0));
+        const plan = rewardPaymentPlan(prize, shop);
         return h('article', {className:'gg-reward-card', key:prize.id},
           h(RewardPhoto, {image:prize.image, name:prize.name}),
           h('div', {className:'gg-reward-card-body'}, h('h3', null, prize.name),
             h('p', {className:'gg-reward-cost'}, h('span', {'aria-hidden':true}, '★'), h('strong', null, prize.stampCost), ' スタンプ'),
-            h('button', {type:'button', className:'gg-reward-primary', disabled:!affordable && !hasTicket,
-              onClick:() => {setMessage(''); setSelection({prize:{...prize}, payment:affordable ? 'stamps' : 'ticket', requestId:crypto.randomUUID()});}},
-              affordable ? '交換する' : hasTicket ? 'チケットで交換' : 'あと' + shortfall + 'スタンプ')));
+            h('button', {type:'button', className:'gg-reward-primary', disabled:props.syncPending || !plan.canAfford,
+              onClick:() => {if (props.syncPending || !plan.canAfford) return; setMessage(''); setSelection({prize:{...prize}, ticketCount:plan.minimumTickets, requestId:crypto.randomUUID()});}},
+              plan.canConfirm ? '交換する' : plan.canAfford ? 'チケットを使って交換' : 'あと' + plan.shortfall + 'スタンプ')));
       })) : h(RewardHistory, {shop}),
-    selection && h(RewardExchangeDialog, {selection, shop, onAction:props.onRewardAction, onClose:() => setSelection(null), onSuccess:completed}),
+    selection && h(RewardExchangeDialog, {selection, shop, syncPending:props.syncPending, syncBusy:props.syncBusy, onRetry:props.onRewardRetry, onAction:props.onRewardAction, onClose:() => setSelection(null), onSuccess:completed}),
     h('details', {className:'gg-reward-legacy'}, h('summary', null, 'ランキング景品・以前の申請・リクエスト'), h(LegacyPrizeView, props)));
 }
 
@@ -2806,7 +2869,7 @@ function RewardDeliveries({shop, students, onAction}) {
     h('div', {className:'gg-reward-history'}, entries.map(entry => h('article', {key:entry.id, className:'gg-reward-history-row'},
       h(RewardPhoto, {image:entry.prizeImage || (shop.prizes || []).find(prize => prize.id === entry.prizeId)?.image, name:entry.prizeName}),
       h('div', {className:'gg-reward-history-copy'}, h('h3', null, students.find(student => student.id === entry.studentId)?.name || '登録のない生徒'),
-        h('p', null, entry.prizeName), h('small', null, entry.payment === 'ticket' ? 'チケット1枚で交換' : entry.stampCost + 'スタンプで交換')),
+        h('p', null, entry.prizeName), h('small', null, rewardExchangePaymentLabel(entry))),
       h('button', {type:'button', className:entry.deliveredAt ? 'gg-reward-secondary' : 'gg-reward-primary', disabled:busy || !!entry.deliveredAt, onClick:() => deliver(entry)}, entry.deliveredAt ? '受け渡し済み' : '景品を渡した')))));
 }
 
@@ -3904,6 +3967,8 @@ const css = `
   .gg-reward-balance,.gg-reward-ticket-balance { display:flex; align-items:center; gap:14px; min-width:0; padding:18px; border-radius:16px; background:#e6efdc; border:1px solid #d3dfc7; }
   .gg-reward-wallet p { margin:5px 0 0; color:#173f32; font-size:13px; }
   .gg-reward-wallet strong { font-size:39px; line-height:1.2; font-variant-numeric:tabular-nums; }
+  .gg-reward-wallet .gg-reward-wallet-total { grid-column:1/-1; margin:0; padding:0 4px; font-size:13px; line-height:1.7; }
+  .gg-reward-wallet-total strong { font-size:18px; }
   .gg-reward-balance>div>span,.gg-reward-ticket-balance>div>span { display:block; font-size:13px; font-weight:700; }
   .gg-reward-stamp { flex-shrink:0; display:grid; place-items:center; width:40px; height:45px; border:3px dashed #a78d4f; background:#fff7dd; color:#a78d4f; font-size:27px; transform:rotate(-9deg); }
   .gg-reward-ticket-balance { background:#fff6de; border-color:#e7d4a3; gap:10px; }
@@ -3956,17 +4021,27 @@ const css = `
   .gg-reward-panel-heading h2,.gg-reward-panel-heading h3 { margin:0; }
   .gg-reward-panel-heading h3 { font-size:20px; }
   .gg-reward-close { border:0; background:transparent; color:#526154; width:40px; height:40px; font-size:28px; cursor:pointer; }
-  .gg-reward-dialog { box-sizing:border-box; width:min(450px,calc(100vw - 28px)); max-height:calc(100dvh - 32px); overflow:auto; padding:22px; background:#fffcf6; color:#253f32; border:1px solid #aaad99; border-radius:18px; box-shadow:0 20px 70px #0d281c44; }
+  .gg-reward-dialog { box-sizing:border-box; width:min(450px,calc(100vw - 28px)); max-height:calc(100dvh - 32px); overflow:auto; padding:22px; background:#fffcf6; color:#253f32; border:1px solid #aaad99; border-radius:18px; box-shadow:0 20px 70px #0d281c44; font-family:'Noto Sans JP',sans-serif; }
   .gg-reward-dialog::backdrop { background:#14291f99; }
-  .gg-reward-dialog>.gg-reward-photo,.gg-reward-dialog form>.gg-reward-photo { height:160px; max-width:100%; aspect-ratio:auto; border-radius:10px; }
-  .gg-reward-dialog-name { font-size:20px; line-height:1.5; margin:15px 0; overflow-wrap:anywhere; }
+  .gg-reward-dialog>.gg-reward-photo,.gg-reward-dialog form>.gg-reward-photo { height:120px; max-width:100%; aspect-ratio:auto; border-radius:10px; }
+  .gg-reward-dialog-name { font-size:20px; line-height:1.5; margin:15px 0 4px; overflow-wrap:anywhere; }
+  .gg-reward-dialog-cost { margin:0 0 16px; color:#5d654f; font-size:14px; }
   .gg-reward-payment { border:1px solid #d4d9ca; border-radius:10px; padding:12px; margin:0; }
   .gg-reward-payment legend { font-size:13px; padding:0 5px; }
-  .gg-reward-payment label { display:flex; align-items:center; gap:10px; min-height:55px; font-size:14px; cursor:pointer; }
-  .gg-reward-payment small { display:block; margin-top:3px; color:#6b7565; font-size:12px; }
-  .gg-reward-payment input { width:18px; height:18px; accent-color:#22564c; }
-  .gg-reward-payment label:has(input:disabled) { color:#848b7d; }
+  .gg-reward-payment label { display:block; font-size:14px; font-weight:700; margin-bottom:8px; }
+  .gg-reward-payment small { display:block; margin-top:8px; color:#6b7565; font-size:12px; line-height:1.6; }
+  .gg-reward-ticket-counter { display:flex; align-items:center; gap:10px; }
+  .gg-reward-ticket-counter input { box-sizing:border-box; width:90px; min-width:0; height:44px; padding:8px; border:1px solid #9da891; border-radius:8px; text-align:center; color:#253f32; background:#fff; font:inherit; font-size:19px; }
+  .gg-reward-ticket-counter button { min-width:44px; padding:7px 11px; font-size:19px; }
+  .gg-reward-payment-summary { padding:13px 0; font-size:16px; }
+  .gg-reward-payment-summary p { font-size:12px; margin:0 0 5px; color:#66735b; }
+  .gg-reward-payment-summary strong { font-size:18px; line-height:1.6; }
+  .gg-reward-no-change { margin:0 0 14px; padding:11px 13px; border:1px solid #dfc58a; border-radius:9px; background:#fff3d5; color:#765b22; font-size:13px; line-height:1.7; }
   .gg-reward-after { padding:12px; background:#eaf1e4; border-radius:9px; font-size:14px; font-weight:700; }
+  .gg-reward-after p { margin:7px 0 0; line-height:1.6; }
+  .gg-reward-after small { font-size:11px; font-weight:400; color:#5c6f52; }
+  .gg-reward-retry { margin:12px 0; padding:12px; border:1px solid #c4cbb7; border-radius:9px; background:#f5f5e9; }
+  .gg-reward-retry .gg-reward-secondary { width:100%; }
   .gg-reward-help { margin:8px 0 16px; font-size:12px; color:#67705d; line-height:1.7; }
   .gg-reward-dialog-actions { display:grid; grid-template-columns:1fr 1.5fr; gap:10px; }
   .gg-reward-admin { margin-bottom:26px; }
