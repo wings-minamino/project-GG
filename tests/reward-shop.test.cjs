@@ -143,11 +143,24 @@ async function createPrize(app, overrides = {}) {
   return response.data.rewardShop.prizes.find(prize => prize.name === (overrides.name || 'シャープペン'));
 }
 
+function provideTickets(app, count, studentId = 's1') {
+  const tickets = app.state().data.rewardShop.tickets;
+  let own = tickets.filter(ticket => ticket.studentId === studentId && !ticket.usedAt);
+  while (own.length < count) {
+    const id = `fixture-${studentId}-${tickets.length}`;
+    const ticket = {id, studentId, source: 'santa', drawId: id + '-draw', createdAt: '2026-12-08T00:00:00Z', usedAt: null, exchangeId: null};
+    tickets.push(ticket);
+    own.push(ticket);
+  }
+  return own.slice(0, count).map(ticket => ticket.id);
+}
+
 test('existing earned stamps and unreceived Santa rewards migrate once without duplicating fulfilled rewards', async () => {
   const app = createHarness();
   const first = assertOK(await app.call({action: 'get'}));
   const shop = first.data.rewardShop;
   assert.deepEqual(shop.balance, {totalStamps: 30, spentStamps: 4, availableStamps: 26, availableTickets: 1});
+  assert.equal(shop.ticketStampValue, 5);
   assert.equal(shop.prizes.length, 1);
   assert.equal(shop.prizes[0].name, '消しゴム');
   assert.equal(shop.prizes[0].stampCost, 5);
@@ -158,6 +171,7 @@ test('existing earned stamps and unreceived Santa rewards migrate once without d
   const repeated = assertOK(await app.call({action: 'get'}));
   assert.deepEqual(repeated.data.rewardShop, shop);
   const admin = assertOK(await app.call({action: 'get'}, 'admin'));
+  assert.equal(admin.data.rewardShop.ticketStampValue, 5);
   assert.equal(admin.data.rewardShop.tickets.length, 2);
   assert.ok(!admin.data.rewardShop.tickets.some(ticket => ticket.drawId === 'santa-delivered'));
   assert.equal(admin.data.halloweenCoins.entries.find(entry => entry.id === 'old-exchange').stampCost, 4);
@@ -222,6 +236,11 @@ test('stamp exchange snapshots the prize and spends once across retries, conflic
   assert.equal(first.result.prizeName, prize.name);
   assert.equal(first.result.prizeImage, undefined);
   assert.equal(first.result.payment, 'stamps');
+  assert.equal(first.result.stampCost, 10);
+  assert.equal(first.result.prizeStampCost, 10);
+  assert.deepEqual(first.result.ticketIds, []);
+  assert.equal(first.result.ticketCount, 0);
+  assert.equal(first.result.ticketStampValue, 5);
   assert.equal(first.data.rewardShop.balance.availableStamps, 16);
   assert.equal(first.data.rewardShop.balance.availableTickets, 1);
   assert.equal(assertOK(await app.call(request)).result.id, first.result.id);
@@ -240,7 +259,7 @@ test('stamp exchange snapshots the prize and spends once across retries, conflic
 
   const concurrent = createHarness();
   const item = await createPrize(concurrent, {stampCost: 20});
-  const exchange = {action: 'exchange_prize', prizeId: item.id, payment: 'stamps', expectedRevision: 1, expectedAvailableStamps: 26};
+  const exchange = {action: 'exchange_prize', prizeId: item.id, payment: 'stamps', expectedRevision: 1, expectedAvailableStamps: 26, ticketIds: []};
   const replies = await Promise.all([
     concurrent.call({...exchange, requestId: 'parallel-a'}),
     concurrent.call({...exchange, requestId: 'parallel-b'})
@@ -250,26 +269,60 @@ test('stamp exchange snapshots the prize and spends once across retries, conflic
   assert.equal(assertOK(await concurrent.call({action: 'get'})).data.rewardShop.balance.availableStamps, 6);
 });
 
-test('one owned ticket covers any prize cost and cannot be reused or taken from another student', async () => {
+test('each ticket pays five stamps and sufficient tickets may overpay without change', async t => {
+  for (const scenario of [
+    {price: 12, tickets: 2, stamps: 2, payment: 'mixed'},
+    {price: 12, tickets: 3, stamps: 0, payment: 'ticket'},
+    {price: 10, tickets: 2, stamps: 0, payment: 'ticket'},
+    {price: 4, tickets: 1, stamps: 0, payment: 'ticket'}
+  ]) {
+    await t.test(`${scenario.price} stamps with ${scenario.tickets} tickets and ${scenario.stamps} stamps`, async () => {
+      const app = createHarness();
+      const prize = await createPrize(app, {stampCost: scenario.price});
+      const ticketIds = provideTickets(app, scenario.tickets);
+      const response = assertOK(await app.call({
+        action: 'exchange_prize', prizeId: prize.id, payment: scenario.payment,
+        expectedRevision: 1, expectedAvailableStamps: 26, ticketIds
+      }));
+      assert.equal(response.result.payment, scenario.payment);
+      assert.equal(response.result.stampCost, scenario.stamps);
+      assert.equal(response.result.prizeStampCost, scenario.price);
+      assert.deepEqual(response.result.ticketIds, ticketIds);
+      assert.equal(response.result.ticketCount, scenario.tickets);
+      assert.equal(response.result.ticketStampValue, 5);
+      assert.equal(response.result.prizeImage, undefined);
+      assert.deepEqual(response.data.rewardShop.balance, {
+        totalStamps: 30, spentStamps: 4 + scenario.stamps,
+        availableStamps: 26 - scenario.stamps, availableTickets: 0
+      });
+      assert.equal(response.data.rewardShop.tickets.length, scenario.tickets, 'spent tickets remain in history without replacement tickets or change');
+      for (const ticket of response.data.rewardShop.tickets) {
+        assert.ok(ticket.usedAt);
+        assert.equal(ticket.exchangeId, response.result.id);
+      }
+      assert.equal(assertOK(await app.call({action: 'get'}, 's2')).data.rewardShop.balance.availableTickets, 1);
+    });
+  }
+});
+
+test('mixed exchange spends atomically once across retries and preserves private delivery history', async () => {
   const app = createHarness();
-  const prize = await createPrize(app, {name: '特別な景品', stampCost: 9000});
-  const own = assertOK(await app.call({action: 'get'})).data.rewardShop;
-  const other = assertOK(await app.call({action: 'get'}, 's2')).data.rewardShop;
-  const request = {action: 'exchange_prize', requestId: 'ticket-retry', prizeId: prize.id, payment: 'ticket', expectedRevision: 1, ticketId: own.tickets[0].id};
-  const stolen = await app.call({...request, requestId: 'foreign-ticket', ticketId: other.tickets[0].id});
-  assert.ok([403, 404, 409].includes(stolen.status), 'the server must reject another student’s ticket');
+  const prize = await createPrize(app, {name: '特別な景品', stampCost: 12});
+  const ticketIds = provideTickets(app, 2);
+  const request = {
+    action: 'exchange_prize', requestId: 'ticket-retry', prizeId: prize.id, payment: 'mixed',
+    expectedRevision: 1, expectedAvailableStamps: 26, ticketIds
+  };
   const first = assertOK(await app.call(request));
-  assert.equal(first.result.payment, 'ticket');
-  assert.equal(first.result.ticketId, own.tickets[0].id);
-  assert.equal(first.data.rewardShop.balance.availableStamps, 26);
+  assert.equal(first.data.rewardShop.balance.availableStamps, 24);
   assert.equal(first.data.rewardShop.balance.availableTickets, 0);
-  assert.ok(first.data.rewardShop.tickets[0].usedAt);
-  assert.equal(first.data.rewardShop.tickets[0].exchangeId, first.result.id);
   assert.equal(assertOK(await app.call(request)).result.id, first.result.id);
   app.state().requests = [];
   assert.equal(assertOK(await app.call(request)).result.id, first.result.id);
-  const reused = await app.call({...request, requestId: 'ticket-reuse'});
+  assert.equal(app.state().data.rewardShop.exchanges.length, 1);
+  const reused = await app.call({...request, requestId: 'ticket-reuse', expectedAvailableStamps: 24});
   assert.ok([403, 409].includes(reused.status));
+  assert.equal(assertOK(await app.call({action: 'get'})).data.rewardShop.balance.availableStamps, 24);
   const privateView = assertOK(await app.call({action: 'get'}, 's2')).data.rewardShop;
   assert.equal(privateView.exchanges.length, 0);
   assert.equal(privateView.balance.availableTickets, 1);
@@ -280,20 +333,107 @@ test('one owned ticket covers any prize cost and cannot be reused or taken from 
   assert.ok(deliveredAt);
   const repeated = assertOK(await app.call({action: 'deliver_prize_exchange', id: first.result.id}, 'admin'));
   assert.equal(repeated.data.rewardShop.exchanges.find(exchange => exchange.id === first.result.id).deliveredAt, deliveredAt);
+});
 
-  const concurrent = createHarness();
-  const item = await createPrize(concurrent, {stampCost: 9000});
-  const ticket = assertOK(await concurrent.call({action: 'get'})).data.rewardShop.tickets[0];
-  const exchange = {action: 'exchange_prize', prizeId: item.id, payment: 'ticket', expectedRevision: 1, ticketId: ticket.id};
-  const replies = await Promise.all([
-    concurrent.call({...exchange, requestId: 'ticket-parallel-a'}),
-    concurrent.call({...exchange, requestId: 'ticket-parallel-b'})
-  ]);
-  assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 409]);
-  assert.equal(concurrent.state().data.rewardShop.exchanges.length, 1);
-  const balance = assertOK(await concurrent.call({action: 'get'})).data.rewardShop.balance;
-  assert.equal(balance.availableTickets, 0);
-  assert.equal(balance.availableStamps, 26);
+test('invalid ticket selections, stale balances and insufficient combined payment spend nothing', async () => {
+  const app = createHarness();
+  const prize = await createPrize(app, {stampCost: 12});
+  const ticketIds = provideTickets(app, 4);
+  const foreignId = provideTickets(app, 1, 's2')[0];
+  const base = {
+    action: 'exchange_prize', prizeId: prize.id, payment: 'mixed',
+    expectedRevision: 1, expectedAvailableStamps: 26, ticketIds: ticketIds.slice(0, 2)
+  };
+  async function rejectUnchanged(overrides, statuses) {
+    const before = structuredClone(app.state().data.rewardShop);
+    const response = await app.call({...base, ...overrides});
+    assert.ok(statuses.includes(response.status), `${JSON.stringify(overrides)}: ${response.status} ${response.error}`);
+    assert.deepEqual(app.state().data.rewardShop, before, 'a rejected payment must not consume any tickets or stamps');
+  }
+  for (const invalidIds of [null, 'one-ticket', [123], [''], [ticketIds[0], ticketIds[0]]]) {
+    await rejectUnchanged({ticketIds: invalidIds}, [400]);
+  }
+  for (const invalidId of [foreignId, 'missing-ticket']) {
+    await rejectUnchanged({ticketIds: [ticketIds[0], invalidId]}, [403, 404, 409]);
+  }
+  await rejectUnchanged({ticketIds, payment: 'ticket'}, [400]);
+  await rejectUnchanged({payment: 'stamps'}, [400]);
+  await rejectUnchanged({payment: 'ticket'}, [400]);
+  await rejectUnchanged({ticketIds: [], payment: 'mixed'}, [400]);
+  await rejectUnchanged({ticketIds: ticketIds.slice(0, 3), payment: 'mixed'}, [400]);
+  await rejectUnchanged({expectedAvailableStamps: undefined}, [400]);
+  await rejectUnchanged({expectedAvailableStamps: '26'}, [400]);
+  await rejectUnchanged({expectedAvailableStamps: 25}, [409]);
+  await rejectUnchanged({ticketIds: ticketIds.slice(0, 3), payment: 'ticket', expectedAvailableStamps: undefined}, [400]);
+  await rejectUnchanged({ticketIds: ticketIds.slice(0, 3), payment: 'ticket', expectedAvailableStamps: 25}, [409]);
+  const expensive = await createPrize(app, {name: '高い景品', stampCost: 40});
+  await rejectUnchanged({prizeId: expensive.id}, [403]);
+});
+
+test('concurrent exchanges cannot spend the same tickets or overdraw stamps with different tickets', async t => {
+  for (const scenario of [
+    {price: 12, count: 2, payment: 'mixed', distinct: false, remainingStamps: 24, remainingTickets: 0},
+    {price: 10, count: 2, payment: 'ticket', distinct: false, remainingStamps: 26, remainingTickets: 0},
+    {price: 25, count: 1, payment: 'mixed', distinct: true, remainingStamps: 6, remainingTickets: 1}
+  ]) {
+    await t.test(`${scenario.payment} at ${scenario.price} stamps with ${scenario.distinct ? 'different' : 'shared'} tickets`, async () => {
+      const app = createHarness();
+      const prize = await createPrize(app, {stampCost: scenario.price});
+      const ticketIds = provideTickets(app, scenario.distinct ? 2 : scenario.count);
+      const exchange = {
+        action: 'exchange_prize', prizeId: prize.id, payment: scenario.payment,
+        expectedRevision: 1, expectedAvailableStamps: 26
+      };
+      const replies = await Promise.all([
+        app.call({...exchange, requestId: 'ticket-parallel-a', ticketIds: ticketIds.slice(0, scenario.count)}),
+        app.call({...exchange, requestId: 'ticket-parallel-b', ticketIds: scenario.distinct ? ticketIds.slice(1) : ticketIds})
+      ]);
+      assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 409]);
+      assert.equal(app.state().data.rewardShop.exchanges.length, 1);
+      const shop = assertOK(await app.call({action: 'get'})).data.rewardShop;
+      assert.equal(shop.balance.availableTickets, scenario.remainingTickets);
+      assert.equal(shop.balance.availableStamps, scenario.remainingStamps);
+      assert.equal(shop.tickets.filter(ticket => ticket.usedAt).length, scenario.count);
+      assert.ok(shop.tickets.filter(ticket => ticket.usedAt).every(ticket => ticket.exchangeId === shop.exchanges[0].id));
+    });
+  }
+});
+
+test('old completed unlimited-ticket exchanges replay unchanged while fresh old requests must reload', async () => {
+  const app = createHarness();
+  const prize = await createPrize(app, {name: '以前の特別な景品', stampCost: 9000});
+  const ticketIds = provideTickets(app, 3);
+  const legacy = {
+    id: 'legacy-completed-exchange', studentId: 's1', prizeId: prize.id, prizeName: prize.name,
+    payment: 'ticket', stampCost: 0, ticketId: ticketIds[0],
+    createdAt: '2026-12-08T00:00:00Z', deliveredAt: null, requestId: 'legacy-completed'
+  };
+  app.state().data.rewardShop.exchanges.push(structuredClone(legacy));
+  Object.assign(app.state().data.rewardShop.tickets.find(ticket => ticket.id === ticketIds[0]), {
+    usedAt: legacy.createdAt, exchangeId: legacy.id
+  });
+  app.state().requests = [];
+  const ticketHistory = structuredClone(app.state().data.rewardShop.tickets);
+  const response = assertOK(await app.call({
+    action: 'exchange_prize', requestId: legacy.requestId, prizeId: prize.id,
+    expectedRevision: 1, payment: 'ticket', ticketId: ticketIds[0]
+  }));
+  assert.deepEqual(response.result, legacy, 'completed unlimited-ticket requests replay before new payment validation');
+  assert.deepEqual(app.state().data.rewardShop.exchanges, [legacy], 'historical ticket spending must not be repriced');
+  assert.deepEqual(app.state().data.rewardShop.tickets, ticketHistory, 'held tickets keep their original identities and amounts');
+  assert.deepEqual(response.data.rewardShop.balance, {totalStamps: 30, spentStamps: 4, availableStamps: 26, availableTickets: 2});
+  assert.equal(response.data.rewardShop.ticketStampValue, 5);
+  const fresh = await app.call({
+    action: 'exchange_prize', requestId: 'legacy-fresh', prizeId: prize.id,
+    expectedRevision: 1, expectedAvailableStamps: 26, payment: 'ticket', ticketId: ticketIds[1]
+  });
+  assert.equal(fresh.status, 409);
+  assert.match(fresh.error, /再読み込み|読み込み直|更新|reload/i);
+  assert.deepEqual(app.state().data.rewardShop.exchanges, [legacy]);
+  assert.deepEqual(app.state().data.rewardShop.tickets, ticketHistory);
+  const admin = assertOK(await app.call({action: 'get'}, 'admin'));
+  assert.equal(admin.data.rewardShop.ticketStampValue, 5);
+  assert.deepEqual(admin.data.rewardShop.exchanges[0], legacy);
 });
 
 test('Santa awards one private ticket through CAS retries and generic saves cannot forge or erase it', async () => {
